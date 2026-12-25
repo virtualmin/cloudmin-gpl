@@ -89,7 +89,7 @@ my $connection = $adapter->connect();
 my $storage = Cloudmin::Storage->new(adapter => $adapter, jobs => $jobs,
 				     images => bless({ }, 'LVMFixtureImages'));
 storage_api('register_pool',
-	    { type => 'logical', name => $group, group => $group,
+	    { name => $group, group => $group,
 	      autostart => 0 });
 my $pool = $connection->get_storage_pool_by_name($group);
 my @created;
@@ -101,7 +101,7 @@ eval {
 	ok($pool->is_active(),
 	   'Cloudmin registers and activates the existing fixture VG');
 	ok(!eval { storage_api('register_pool',
-			       { type => 'logical', name => $group.'-duplicate',
+			       { name => $group.'-duplicate',
 				 group =>
 					 $group }); 1 },
 	   'duplicate volume group registration is rejected');
@@ -162,13 +162,13 @@ eval {
 		# well as its member LVs.
 		my $blocked =
 			storage_api('pool_review',
-				    { id => $pool->get_uuid_string(),
+				    { pool => $pool->get_uuid_string(),
 				      stop => 1 });
 		like($blocked->{'usage'}->{'reason'}, qr/mounted on the host/,
 		     'mounted VG refuses stop and unregistration');
 		ok(!eval { storage_api('unregister_pool',
-				       { id => $pool->get_uuid_string(),
-					 stop => 1, confirm => 1,
+				       { pool => $pool->get_uuid_string(),
+					 stop => 1, yes => 1,
 					 revision => $blocked->{'revision'} }); 1 },
 		   'API refuses to stop a host-mounted group');
 		ok($pool->is_active(),
@@ -318,7 +318,7 @@ eval {
 				       { pool => $destination->get_uuid_string(),
 					 volume => $spare,
 					 revision => $review->{'revision'},
-					 confirm => 1 }); 1 },
+					 yes => 1 }); 1 },
 		   "$spare cannot be deleted while a same-named disk depends on it");
 		like($@, qr/owned or referenced/,
 		     'backing dependency is reported');
@@ -329,7 +329,7 @@ eval {
 			    { pool => $destination->get_uuid_string(),
 			      volume => $spare,
 			      revision => $review->{'revision'},
-			      confirm => 1 });
+			      yes => 1 });
 		$destination->refresh();
 		ok(!grep({ $_->get_name() eq $spare }
 			 $destination->list_all_volumes()),
@@ -455,12 +455,12 @@ eval {
 	my $id = $pool->get_uuid_string();
 	# Confirmation without stop permission must leave
 	# the active group alone.
-	my $blocked = storage_api('pool_review', { id => $id });
+	my $blocked = storage_api('pool_review', { pool => $id });
 	like($blocked->{'usage'}->{'reason'}, qr/--stop/,
 	     'API requires permission to stop active LVM');
 	ok(!eval { storage_api('unregister_pool',
-			       { id => $id, revision => $blocked->{'revision'},
-				 confirm => 1 }); 1 },
+			       { pool => $id, revision => $blocked->{'revision'},
+				 yes => 1 }); 1 },
 	   'API does not deactivate the group without stop permission');
 	ok($pool->is_active(), 'refused removal leaves the pool active');
 	# Unused thick and thin disks survive confirmed
@@ -476,14 +476,14 @@ eval {
 		}
 	# A stop-enabled review can remove an unused pool
 	# while preserving its LVs.
-	my $review = storage_api('pool_review', { id => $id, stop => 1 });
+	my $review = storage_api('pool_review', { pool => $id, stop => 1 });
 	is($review->{'usage'}->{'reason'}, '',
 	   'unused active LVM registration passes stop review');
 	ok($review->{'stop_required'},
 	   'API review identifies whole-group stop');
 	storage_api('unregister_pool',
-		    { id => $id, revision => $review->{'revision'},
-		      confirm => 1,
+		    { pool => $id, revision => $review->{'revision'},
+		      yes => 1,
 		      stop =>
 			      1 });
 	my $inventory = Cloudmin::LVM->new()->inventory();
@@ -493,7 +493,7 @@ eval {
 	   'native registration is removed');
 	# Registering again activates the saved volumes without formatting them.
 	storage_api('register_pool',
-		    { type => 'logical', name => $group, group => $group,
+		    { name => $group, group => $group,
 		      autostart =>
 			      0 });
 	$pool = $connection->get_storage_pool_by_name($group);

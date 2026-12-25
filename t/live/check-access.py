@@ -18,6 +18,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from ui_controller import controller, machine_token
+
 import libvirt
 import websocket
 
@@ -137,6 +139,7 @@ def account(name, mode='create'):
         {'user': name, 'pass': password},
         {'Cookie': 'testing=1'},
     )
+    page.user = name
     return page, jar
 
 
@@ -190,12 +193,10 @@ def permissions(name, values):
     )
 
 
-# api(page, action, [fields]) sends a JSON API request without logging its
-# token. Omit fields when the action needs no other parameters.
+# api(page, action, [fields]) runs the UI controller as that page's Webmin
+# user and returns its result or error.
 def api(page, action, fields=None):
-    return json.loads(
-        page('/server-manager/api.cgi', {'action': action, **(fields or {})})
-    )
+    return controller(page.user, dict(fields or {}, action=action))
 
 
 # socket_for(url, jar) connects through miniserv using the fixture's
@@ -362,7 +363,8 @@ try:
     )
     # Global read-only mode blocks action tokens even with explicit VM grants.
     permissions(readonly_user, {**viewer, 'power': 1, 'console': 1})
-    hosttoken = api(admin, 'options')['result']['token']
+    hosttoken = machine_token(admin, own)
+    assert hosttoken, 'Administrator received no power controls'
     html = page('/server-manager/index.cgi')
     assert guests[0].name() in html and guests[1].name() not in html, (
         'Inventory scope leaked'
@@ -370,14 +372,9 @@ try:
     assert 'machine_form.cgi' not in html and 'jobs.cgi' not in html, (
         'Host controls leaked'
     )
-    assert 'token' not in api(page, 'options')['result'], (
-        'Viewer received a change token'
-    )
-    assert 'token' not in api(readonly, 'options')['result'], (
+    assert not machine_token(page, own), 'Viewer received a change token'
+    assert not machine_token(readonly, own), (
         'Read-only operator received a token'
-    )
-    assert 'Virtual Machine Details' in page(
-        '/server-manager/machine.cgi?id=' + own
     )
     assert 'Cloudmin permissions' in page(
         '/server-manager/machine.cgi?id=' + foreign
@@ -398,7 +395,7 @@ try:
     badsocket = status(page, jar, foreign)
     assert closed(badsocket), 'Foreign detail subscription accepted'
     print(
-        'PASS: scoped pages, empty viewer token, host configuration denial and simultaneous status filtering',
+        'PASS: scoped pages, no viewer or read-only tokens, host configuration denial and simultaneous status filtering',
         flush=True,
     )
 
@@ -407,7 +404,8 @@ try:
     operator = {**viewer, 'power': 1}
     permissions('cloudmin-ui-check', operator)
     receive(ownsocket, 'access_changed')
-    token = api(page, 'options')['result']['token']
+    token = machine_token(page, own)
+    assert token, 'Power grant did not enable the VM controls'
     assert 'result' in api(
         page, 'autostart', {'id': own, 'enabled': 1, 'token': token}
     )

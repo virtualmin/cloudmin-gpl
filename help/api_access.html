@@ -1,0 +1,18 @@
+<header>API Access</header>
+
+<p>The remote API requires a dedicated API account. Ordinary Webmin logins,
+including <tt>root</tt>, cannot use it.</p>
+
+<p>Give each integration its own API account. Choose which actions it
+can run, which virtual machines it can manage and which templates and plans it
+can use to create virtual machines.</p>
+
+<p>Request <tt>/server-manager/api.cgi?help=</tt> to see which actions the
+account can use. Add <tt>&amp;help=</tt> to an action URL to see its HTTP
+method and parameters without running it.</p>
+
+<p>Disabling an account blocks its requests and keeps its permissions. Deleting
+an account removes its login and keeps its virtual machines. A new account with
+the same username does not inherit ownership of them.</p>
+
+<footer>

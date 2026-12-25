@@ -24,6 +24,8 @@ import urllib.error
 import websocket
 import libvirt
 
+from ui_controller import controller
+
 # Require root on Linux before creating fixture accounts or browsers.
 assert os.uname().sysname == 'Linux' and os.geteuid() == 0
 signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(1)))
@@ -69,10 +71,11 @@ def session(theme, user, password):
     return opener, cookies
 
 
-def api(opener, **values):
-    """api(opener, **values) sends API query fields without logging cookies."""
+def chart(opener, **values):
+    """Request chart data with the permissions of the signed-in Webmin user."""
     request = urllib.request.Request(
-        base + '/server-manager/api.cgi?' + urllib.parse.urlencode(values),
+        base + '/server-manager/statistics.cgi?action=statistics&'
+        + urllib.parse.urlencode(values),
         headers={
             'Referer': base + '/server-manager/',
             'Accept': 'application/json',
@@ -199,7 +202,7 @@ def browser(cookies, theme, guest):
                     # stops polling.
                     if (
                         reply.get('method') == 'Network.requestWillBeSent'
-                        and '/server-manager/api.cgi?action=statistics&'
+                        and '/server-manager/statistics.cgi?action=statistics&'
                         in reply['params']['request']['url']
                     ):
                         statistics_reads += 1
@@ -1931,8 +1934,8 @@ for theme in ('authentic-theme', 'gray-theme'):
         opener, cookies = session(theme, user, password)
         deadline = time.monotonic() + 150
         while True:
-            host = api(opener, action='statistics', id='host')['result']
-            vm = api(opener, action='statistics', id=guests[0])['result']
+            host = chart(opener, id='host')['result']
+            vm = chart(opener, id=guests[0])['result']
             # Begin assertions only after the collector has a current, measured
             # VM rate.
             if (
@@ -1976,25 +1979,23 @@ for theme in ('authentic-theme', 'gray-theme'):
                     'Filesystem readings never reached live cache and history'
                 )
                 time.sleep(1)
-                vm = api(opener, action='statistics', id=guests[0])['result']
+                vm = chart(opener, id=guests[0])['result']
             print(
                 'PASS guest filesystem readings reach the live cache and stored history',
                 theme,
                 flush=True,
             )
-        # Check export retry stability and owner scoping through
-        # authenticated calls.
-        batch = api(opener, action='statistics_export', limit=1)['result']
+        # Repeat the export through the controller. A guest chart
+        # must return no data for the host's entity.
+        export = {'action': 'statistics_export', 'limit': 1}
+        batch = controller(user, export)['result']
         assert batch['rows'], (
             'Wait at least one minute after first collection before running this fixture'
         )
+        assert batch == controller(user, export)['result']
         assert (
-            batch == api(opener, action='statistics_export', limit=1)['result']
-        )
-        assert (
-            api(
+            chart(
                 opener,
-                action='statistics',
                 id=guests[0],
                 entity=host['host_id'],
             )['result']['series']
@@ -2013,14 +2014,14 @@ for theme in ('authentic-theme', 'gray-theme'):
             text=True,
             check=True,
         )
-        assert 'result' in api(opener, action='statistics', id=guests[0])
-        assert 'error' in api(opener, action='statistics', id='host')
-        assert 'error' in api(opener, action='statistics_export')
+        assert 'result' in chart(opener, id=guests[0])
+        assert 'error' in chart(opener, id='host')
+        assert 'error' in controller(user, {'action': 'statistics_export'})
         statistics_page(opener, guests[0])
         statistics_page(opener, allowed=False)
         # A second running guest makes the cross-guest denial observable.
         if len(guests) > 1:
-            assert 'error' in api(opener, action='statistics', id=guests[1])
+            assert 'error' in chart(opener, id=guests[1])
             statistics_page(opener, guests[1], allowed=False)
         # Revoking the last guest grant must affect the already
         # authenticated session.
@@ -2030,7 +2031,7 @@ for theme in ('authentic-theme', 'gray-theme'):
             text=True,
             check=True,
         )
-        assert 'error' in api(opener, action='statistics', id=guests[0])
+        assert 'error' in chart(opener, id=guests[0])
         statistics_page(opener, guests[0], allowed=False)
         print(
             'PASS API scope, export retry and live ACL revocation',

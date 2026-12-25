@@ -17,6 +17,7 @@ import time
 import websocket
 
 from relay_safety import check_relay
+from ui_controller import machine_token
 
 
 # cookie(jar) formats this fixture's session without printing its credentials.
@@ -117,11 +118,10 @@ def check_relays(module, identity, login, rojar):
             unit = port = None
             readonly_flag(0)
             try:
+                token = machine_token(page, identity)
+                assert token, 'Writable session received no power controls'
                 if kind == 'console':
                     # Use the normal CGI, supervisor and libvirt VNC descriptor.
-                    token = json.loads(
-                        page('/server-manager/api.cgi?action=options')
-                    )['result']['token']
                     result = json.loads(
                         page(
                             '/server-manager/console-connect.cgi',
@@ -193,12 +193,9 @@ def check_relays(module, identity, login, rojar):
                         'Writable terminal did not start SSH'
                     )
                 readonly_flag(1)
-                assert (
-                    'token'
-                    not in json.loads(
-                        page('/server-manager/api.cgi?action=options')
-                    )['result']
-                ), 'Converted read-only session retained an action token'
+                assert not machine_token(page, identity), (
+                    'Converted read-only session retained an action token'
+                )
                 try:
                     assert not sock.recv(), (
                         'Existing relay survived read-only revocation'

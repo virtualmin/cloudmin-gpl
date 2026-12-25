@@ -241,10 +241,11 @@ is($settings->{'id'}, 'global_setting', 'settings use Virtualmin category ID');
 is($settings->{'desc'}, 'System Settings', 'settings category label');
 is_deeply(
 	[ map { $_->{'link'} } @{$settings->{'members'}} ],
-	[ '/config.cgi?server-manager', '/server-manager/edit_newtmpl.cgi',
+	[ '/server-manager/api_access.cgi', '/config.cgi?server-manager',
+	  '/server-manager/edit_newtmpl.cgi',
 	  '/server-manager/edit_newplan.cgi',
 	  '/server-manager/ssh_keys.cgi' ],
-	'configuration, presets and the SSH key preview are under System Settings');
+	'API Access comes first in GPL System Settings');
 my ($key_preview) =
 	grep { ($_->{'link'} ||
 		'') eq
@@ -302,6 +303,8 @@ is($selector->{'value'}, $uuid,
 make_path("$module_root_directory/pro");
 open(my $pro, '>', "$module_root_directory/pro/SSHKeys.pm") || die $!;
 close($pro);
+no warnings 'once';
+local *main::cloudmin_pro = sub { 1 };
 @menu = get_menu_items([ $vm ], $uuid, 0, 1);
 ok(!grep({ ($_->{'link'} || '') =~ /pro\/guest_keys\.cgi/ } @menu),
    'guest SSH Keys has no separate sidebar entry');
@@ -311,11 +314,12 @@ ok(grep({ un_urlize($_->{'link'} || '') eq
 	"/server-manager/edit_machine.cgi?id=$uuid&vm_edit_tabs=access&vm_access_tabs=ssh_keys" } @readonly_menu),
    'read-only Pro sessions can inspect keys through Access');
 ($settings) = grep { ($_->{'type'} || '') eq 'cat' } @menu;
-ok(
-	grep(
-		{ $_->{'link'} eq '/server-manager/pro/list_keys.cgi' } @{
-			$settings->{'members'}}),
-	'Pro library appears under System Settings');
+is_deeply(
+	[ map { $_->{'link'} } @{$settings->{'members'}} ],
+	[ '/server-manager/api_access.cgi', '/config.cgi?server-manager',
+	  '/server-manager/edit_newtmpl.cgi', '/server-manager/edit_newplan.cgi',
+	  '/server-manager/pro/list_keys.cgi', '/server-manager/pro/license.cgi' ],
+	'API Access comes first in Pro System Settings');
 {
 	# A power-only delegate must not inherit the host's key-library links.
 	local %access = ( admin => 0, power => 1, vms => $uuid );

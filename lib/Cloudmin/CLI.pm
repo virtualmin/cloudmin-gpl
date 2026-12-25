@@ -8,7 +8,6 @@ use WebminCore qw(convert_to_json convert_from_json);
 use File::Basename qw(dirname);
 use File::Path qw(make_path);
 use File::Temp qw(tempfile);
-use Pod::Text ();
 use POSIX qw(strftime);
 use Scalar::Util qw(blessed);
 use Encode qw(decode FB_CROAK);
@@ -127,6 +126,46 @@ my $add = sub {
 	push(@commands, { name => $name, action => $action, summary => $summary,
 			  options => { }, %attributes });
 	};
+$add->('list-api-accounts', 'api_accounts',
+       'Lists dedicated Cloudmin API accounts.', group => 'API access',
+       list => { key => 'name', columns => [ qw(name enabled desc) ] });
+my %summary = (create => 'Creates', modify => 'Updates', delete => 'Deletes');
+foreach my $verb (qw(create modify delete)) {
+	my %opts = ( name => option('s', required => 1,
+				    help => 'Webmin login name') );
+	$opts{id} = option('s', required => 1,
+			   help => 'Account ID from list-api-accounts')
+		unless $verb eq 'create';
+	# Deletion needs only the account identity and confirmation.
+	if ($verb ne 'delete') {
+		$opts{'password-file'} = option('file', field => 'password',
+			secret => 1, required => $verb eq 'create',
+			help => 'Password file or - for standard input');
+		$opts{enabled} = option('s', boolean => 1,
+			values => [ qw(yes no) ], help => 'Allow API access');
+		$opts{desc} = option('s', help => 'Account description');
+		$opts{'ip-mode'} = option('s',
+			values => [ qw(all allow deny) ],
+			help => 'Client address restriction');
+		$opts{ips} = option('s', help =>
+			'Space-separated IPs or networks to allow or deny');
+		$opts{actions} = option('s', help =>
+			'Space-separated list of actions');
+		$opts{vms} = option('s', help =>
+			'Space-separated virtual machine UUIDs, or * for all '.
+			'current and future virtual machines');
+		foreach my $kind (qw(template plan)) {
+			$opts{$kind.'s'} = option('s',
+				help => "Space-separated $kind IDs, or * for all");
+			$opts{'default-'.$kind} = option('s', field => $kind,
+				help => "Default $kind ID for creation");
+			}
+		}
+	$add->("$verb-api-account", $verb.'_api_account',
+	       "$summary{$verb} a dedicated Cloudmin API account.",
+	       group => 'API access', options => \%opts,
+	       confirm => $verb eq 'delete');
+	}
 my $creation = creation_options();
 # Filter public inventory records; select one exact guest for machine details.
 $add->('list-systems', 'machines', 'Lists the virtual machines on this host.',
@@ -134,21 +173,21 @@ $add->('list-systems', 'machines', 'Lists the virtual machines on this host.',
        order => [ qw(name id state template plan) ],
        options => {
 	       name =>
-		       option('s@', filter => 'name', metavar => 'name',
+		       option('s@', metavar => 'name',
 			      help =>
 				      'Exact virtual machine name'),
 	       id =>
-		       option('s@', filter => 'id', metavar => 'uuid', help =>
+		       option('s@', metavar => 'uuid', help =>
 									       'Exact virtual machine UUID'),
 	       state =>
-		       option('s', filter => 'state', values =>
+		       option('s', values =>
 							      [ qw(running stopped paused) ],
 			      help => 'Power state'),
 	       template =>
-		       option('s', filter => 'template', metavar => 'ID|name',
+		       option('s', metavar => 'ID|name',
 			      help => 'Template ID or name'),
 	       plan =>
-		       option('s', filter => 'plan', metavar => 'ID|name',
+		       option('s', metavar => 'ID|name',
 			      help =>
 				      'Plan ID or name'),
        }, list =>
@@ -209,7 +248,7 @@ for my $kind (qw(target rule)) {
 	$add->('save-notification-'.$kind, 'save_notification_'.$kind,
 		'Saves a notification '.$kind.' from a JSON object.',
 		group => 'Notifications', options => {
-			file => option('file', field => $kind, json => 'HASH', required => 1,
+			file => option('file', field => $kind, inline => $kind, json => 'HASH', required => 1,
 				secret => 1, help => 'JSON file, or - for stdin'),
 		});
 	$add->('delete-notification-'.$kind, 'delete_notification_'.$kind,
@@ -346,13 +385,12 @@ my %software = (
 	'webmin-register' =>
 		option('yesno', help =>
 					'Register the guest in the host Servers Index'),
-	'license-file' =>
-		option('file', field => 'virtualmin_key', secret => 1, help =>
-									       'Virtualmin Pro license key file, or - for stdin'),
-	'license-serial-file' =>
-		option('file', field => 'virtualmin_serial', secret => 1,
-		       help =>
-			       'Virtualmin Pro serial file, or - for stdin'),
+	'license-key-file' =>
+		option('file', field => 'virtualmin_key',
+		       secret => 1, help => 'Virtualmin Pro license key file, or - for stdin'),
+	'serial-number-file' =>
+		option('file', field => 'virtualmin_serial',
+		       secret => 1, help => 'Virtualmin Pro serial number file, or - for stdin'),
 );
 # Script contents are read here; host paths are read by API validation. Both
 # forms execute in the guest, with the Pro boundary enforced by the API.
@@ -821,7 +859,7 @@ $add->('create-ssh-key', 'save_ssh_key',
 		       option('s', values => [ qw(ed25519 rsa) ], help =>
 									  'Generated key type; defaults to Ed25519'),
 	       'key-file' =>
-		       option('file', field => 'data', secret => 1, help =>
+		       option('file', field => 'data', inline => 'data', secret => 1, help =>
 									    'Imported key file, or - for stdin'),
 	       automatic =>
 		       option('yesno', field => 'addnew', help =>
@@ -929,7 +967,10 @@ return bless { out => \*STDOUT, err => \*STDERR, in => \*STDIN,
 # read_actions() identifies requests that do not need a form token.
 sub read_actions
 {
-return qw(notifications notification_config options machines statistics statistics_export settings status list snapshots clone_options image_options backups bridges bridge_status storage license ssh_keys guest_ssh_keys);
+return qw(api_accounts notifications notification_config options machines
+	statistics statistics_export settings status list snapshots
+	clone_options image_options backups bridges bridge_status storage
+	license ssh_keys guest_ssh_keys);
 }
 
 # command(self, name) finds a command definition without contacting the host.
@@ -1056,16 +1097,6 @@ usage_error('--yes is only used with --cleanup')
 # Both key sources map to one API field and must not overwrite each other.
 usage_error('Use --ssh-key or --ssh-keys-file, not both')
 	if (exists($values{'ssh-key'}) && exists($values{'ssh-keys-file'}));
-# Pool registration needs exactly one backend, before any API call.
-usage_error('Specify exactly one of --path or --group')
-	if ($command->{name} eq 'create-pool' &&
-	    (grep { exists($values{$_}) } qw(path group)) != 1);
-# An NFS registration needs both source fields and a local mount directory.
-usage_error('NFS requires --server, --export and --path, without --group')
-	if ($command->{name} eq 'create-pool' &&
-	    (exists($values{server}) || exists($values{export})) &&
-	    (!exists($values{server}) || !exists($values{export}) ||
-	     !exists($values{path}) || exists($values{group})));
 # Apply defaults only to omitted options, preserving explicit --no- switches.
 foreach my $name (keys %$options) {
 	$values{$name} = $options->{$name}->{default}
@@ -1183,13 +1214,185 @@ die $matches[0]->{disabled} if ($matches[0]->{disabled});
 return $matches[0]->{$key};
 }
 
+# api_options(remote) derives JSON and form fields from the command table.
+# CLI file inputs become inline values. Server-side paths stay paths.
+sub api_options
+{
+my ($remote) = @_;
+my %actions;
+my $required = option('s', required => 1);
+my $yes = option('flag', required => 1, field => 'confirm');
+foreach my $command (@{commands()}) {
+	next if $command->{raw} || $command->{storage_volumes};
+	my $action = $command->{action};
+	my $fields = $actions{$action} ||= {};
+	foreach my $name (keys %{$command->{options}}) {
+		my $opt = $command->{options}->{$name};
+		next if $opt->{action} || $name eq 'review' || $name eq 'ssh-keys-file';
+		my $field = $opt->{inline} || $name;
+		$field =~ s/-file$// if $opt->{type} eq 'file';
+		$fields->{$field} = $opt;
+		}
+	$fields->{id} = $command->{select} eq 'machine' ? $required : option('s')
+		if $command->{select};
+	$fields->{yes} = $yes if $command->{confirm};
+	$fields->{revision} = $required if $command->{prepare} || $command->{pool_revision};
+	$fields->{attempt} = option('s')
+		if $command->{job} && $action ne 'cancel' && $action ne 'recover';
+	}
+# Adjust actions whose API fields differ from their CLI options, and add the
+# separate review actions.
+$actions{options}->{id} = option('s') if $remote;
+my $autostart = delete $actions{update}->{autostart};
+$actions{autostart} = { id => $required,
+	autostart => { %$autostart, field => 'enabled', required => 1 } };
+$actions{update}->{$_} = { %{$actions{update}->{$_}}, required => 1 } for qw(cpus memory);
+$actions{delete}->{'confirm-name'} = $required;
+$actions{delete}->{'history-revision'} = option('s');
+$actions{change_media}->{$_} = option('s') for qw(pool volume);
+$actions{ssh_keys}->{key} = option('s');
+$actions{save_ssh_key}->{name} = $required;
+$actions{save_ssh_key}->{$_} = option('s') for qw(key revision);
+$actions{save_notification_rule}->{target} = option('file', json => 'HASH');
+$actions{cancel_cleanup} = { job => $required, yes => $yes };
+$actions{$_} = { id => $required } for qw(clone_options image_options);
+$actions{bridge_remove_review} = { name => $required };
+$actions{volume_review} = { pool => $required, volume => $required };
+$actions{pool_review} = { map { $_ => $actions{unregister_pool}->{$_} } qw(pool stop) };
+if ($remote) {
+	# Only approved presets control creation. Device edits need their own grants.
+	my $create = $actions{create};
+	$actions{create} = { map { $_ => $create->{$_} }
+		qw(name template plan password ssh-key serial-number license-key attempt) };
+	delete $actions{update}->{changes};
+	}
+$actions{review} = $actions{create};
+return \%actions;
+}
+
+# set_field(input, name, option, value) translates a public option into the
+# units and structure used by the controller, including backup destinations.
+sub set_field
+{
+my ($input, $name, $opt, $value) = @_;
+$value = size($value, $opt->{unit}) if $opt->{type} eq 'size';
+if ($opt->{boolean} || $opt->{type} eq 'yesno' || $opt->{type} eq 'flag') {
+	die "Invalid $name, use yes or no\n" unless $value =~ /\A(?:yes|no|0|1)\z/;
+	$value = $value eq 'yes' || $value eq '1' ? 1 : 0;
+	}
+$value = join($opt->{join}, @$value) if defined $opt->{join};
+my $field = $opt->{field} || $name;
+$field =~ tr/-/_/;
+if ($field eq 'changes') {
+	# Local JSON and --changes-file share the individual device actions.
+	die "Invalid hardware changes\n" if @$value > 128;
+	my $actions = api_options(0);
+	my @changes;
+	foreach my $change (@$value) {
+		die "Invalid hardware change\n" unless ref($change) eq 'HASH';
+		my %values = %$change;
+		my $action = delete($values{action}) // '';
+		die "Invalid hardware action\n" unless $action =~
+			/\A(?:(?:add|attach|detach|grow)_disk|(?:add|update|remove)_interface|change_media)\z/;
+		my %options = %{$actions->{$action}};
+		delete @options{qw(id revision attempt)};
+		push(@changes, { action => $action, %{api_fields(\%options, \%values)} });
+		}
+	$value = \@changes;
+	}
+if ($field =~ /\A(\w+)\.(\w+)\z/) { $input->{$1}->{$2} = $value; }
+else { $input->{$field} = $value; }
+}
+
+# pool_type(input) derives a storage backend from its source fields.
+sub pool_type
+{
+my ($input) = @_;
+die "Specify exactly one of path or group\n"
+	if exists($input->{path}) == exists($input->{group});
+die "For NFS, specify server, export and path. Omit group\n"
+	if (exists($input->{server}) || exists($input->{export})) &&
+	   !(exists($input->{server}) && exists($input->{export}) && exists($input->{path}));
+return exists $input->{group} ? 'logical' : exists $input->{server} ? 'netfs' : 'dir';
+}
+
+# api_input(action, values, remote) accepts only the fields of this action.
+# Never pass API values through command-line file handling or action switches.
+sub api_input
+{
+my ($action, $values, $remote) = @_;
+my $options = api_options($remote)->{$action} || die "Unknown API action\n";
+my %fields = %$values;
+# A copied HTTP request must describe the action the local command will run.
+if (!$remote) {
+	die "The JSON action does not match the command-line action\n"
+		if exists($fields{action}) && ($fields{action} // '') ne $action;
+	die "Unsupported API version\n"
+		if exists($fields{version}) &&
+		   (ref($fields{version}) || ($fields{version} // '') ne '1');
+	}
+delete @fields{qw(action version)};
+$options->{token} = option('s');
+my $input = api_fields($options, \%fields);
+die "Confirmation requires yes=1\n" if $options->{yes} && !$input->{confirm};
+delete $input->{confirm} if $action eq 'delete';
+$input->{type} = pool_type($input) if $action eq 'register_pool';
+return $input;
+}
+
+# api_fields(options, values) validates inline data before controller dispatch.
+sub api_fields
+{
+my ($options, $values) = @_;
+my %input;
+foreach my $name (keys %$values) {
+	# Keep long or malformed field names out of the error message.
+	my $opt = $options->{$name} || die "Unsupported field for this API action".
+		($name =~ /\A[\w.-]{1,64}\z/ ? ": $name" : '')."\n";
+	my $value = $values->{$name};
+	my $type = $opt->{type};
+	if ($opt->{json}) {
+		die "Invalid $name\n" unless ref($value) eq $opt->{json};
+		}
+	elsif ($type eq 's@') {
+		# A single machine selector returns the exact record.
+		if (($name eq 'id' || $name eq 'name') && defined($value) &&
+		    !ref($value) && $value !~ /\0/) {
+			$input{$name} = $value;
+			next;
+			}
+		$value = [ split(/\0/, $value, -1) ] if defined($value) && !ref($value);
+		die "Invalid $name\n" unless ref($value) eq 'ARRAY' &&
+			!grep { !defined || ref || /\0/ } @$value;
+		}
+	else {
+		if ($opt->{boolean} || $type eq 'yesno' || $type eq 'flag') {
+			$value = $$value if ref($value) eq 'SCALAR';
+			$value = 0 + $value if blessed($value) && blessed($value) =~ /Boolean$/;
+			}
+		die "Invalid $name\n" if !defined($value) || ref($value) || $value =~ /\0/ ||
+			$type eq 'i' && $value !~ /\A-?[0-9]+\z/ ||
+			!$opt->{boolean} && $opt->{values} && !grep { $_ eq $value } @{$opt->{values}};
+		}
+	set_field(\%input, $name, $opt, $value);
+	}
+foreach my $name (sort keys %$options) {
+	my $opt = $options->{$name};
+	next if exists $values->{$name};
+	die "Missing required field: $name\n" if $opt->{required};
+	set_field(\%input, $name, $opt, $opt->{default})
+		if exists($opt->{default}) && !($name eq 'source' && exists $input{key});
+	}
+return \%input;
+}
+
 # request(self, command, values) builds a request and reads current revisions.
-# Returns action, input, list filters, selected machine and preflight record.
+# Returns action, input, selected machine and preflight record.
 sub request
 {
 my ($self, $command, $values) = @_;
 my $options = options($command);
-my (%input, %filters);
+my %input;
 my $action = $command->{action};
 # Translate CLI-only switches and typed values before assembling API fields.
 foreach my $name (sort keys %$values) {
@@ -1198,9 +1401,6 @@ foreach my $name (sort keys %$values) {
 		if ($name eq 'yes' || $command->{select} &&
 		    $name =~ /\A(?:name|id)\z/);
 	my $value = $values->{$name};
-	# List filters are applied to returned inventory,
-	# not sent as API fields.
-	if ($opt->{filter}) { $filters{$opt->{filter}} = $value; next; }
 	# Review and cleanup switches choose an action
 	# instead of an input value.
 	if ($opt->{action}) { $action = $opt->{action} if ($value); next; }
@@ -1208,27 +1408,15 @@ foreach my $name (sort keys %$values) {
 	next
 		if (($command->{bridge} || $command->{reviewable}) &&
 		    $name eq 'review');
-	# Read file contents and normalize sizes, booleans,
-	# repeated keys and IDs.
+	# Only named CLI commands can read local files or resolve names.
 	$value = $self->file_value($value, $opt) if ($opt->{type} eq 'file');
-	$value = size($value, $opt->{unit}) if ($opt->{type} eq 'size');
-	$value = $value eq 'yes' ? 1 : 0 if ($opt->{boolean});
-	$value = join($opt->{join}, @$value) if (defined($opt->{join}));
-	$value = $self->resolve($opt->{resolve}, $value) if ($opt->{resolve});
-	my $field = $opt->{field} || $name; $field =~ tr/-/_/;
-	# Dotted mappings build nested destination objects;
-	# other fields stay flat.
-	if ($field =~ /\A(\w+)\.(\w+)\z/) { $input{$1}->{$2} = $value; }
-	# Ordinary operation fields belong directly in the request object.
-	else { $input{$field} = $value; }
+	$value = $self->resolve($opt->{resolve}, $value) if $opt->{resolve};
+	set_field(\%input, $name, $opt, $value);
 	}
-# Derive the backend and revision from explicit, validated selectors.
-$input{type} = exists($values->{group})
-	? 'logical'
-	: exists($values->{server})
-		? 'netfs'
-		: 'dir'
-	if ($command->{name} eq 'create-pool');
+if ($action eq 'register_pool') {
+	$input{type} = eval { pool_type(\%input) };
+	usage_error($@) if $@;
+	}
 $input{revision} = $self->{storage_pool}->{revision}
 	if ($command->{pool_revision});
 my $machine;
@@ -1283,7 +1471,7 @@ if ($action eq 'delete') {
 	}
 # The media API ejects the current disc when the volume is empty.
 $input{volume} = '' if ($command->{name} eq 'eject-media');
-return ( $action, \%input, \%filters, $machine, $current );
+return ( $action, \%input, $machine, $current );
 }
 
 # follow(self, job, global, command) waits for an independent job.
@@ -1336,7 +1524,7 @@ while (1) {
 sub execute
 {
 my ($self, $command, $values, $global) = @_;
-my ($action, $input, $filters, $machine, $current) =
+my ($action, $input, $machine, $current) =
 	$self->request($command, $values);
 # Storage and bridge preflights already produced the requested review.
 if (($command->{bridge} || $command->{reviewable}) && $values->{review}) {
@@ -1437,26 +1625,6 @@ if ($command->{subset}) {
 		? [ @{$result->{images} || [ ]},
 		    @{$result->{catalogue_images} || [ ]} ]
 		: $result->{$command->{subset}};
-	}
-# Values within a filter are alternatives; separate filters all have to match.
-if ($command->{list} && keys %$filters) {
-	foreach my $field (sort keys %$filters) {
-		my @wanted = ref($filters->{$field}) eq 'ARRAY'
-			? @{$filters->{$field}}
-			: ($filters->{$field});
-		# Resolve preset IDs to names for matching against inventory.
-		if ($field =~ /\A(?:template|plan)\z/) {
-			my $id = $self->resolve($field, $wanted[0]);
-			my ($preset) =
-				grep { $_->{id} eq $id } @{
-					$self->{choices}->{presets}->{$field}->{entries}};
-			@wanted = ($preset->{name});
-			}
-		$result =
-			[ grep { my $row =
-				$_; grep { defined($row->{$field}) &&
-					$row->{$field} eq $_ } @wanted } @$result ];
-		}
 	}
 # Save display context without altering the native API record returned to JSON.
 $self->{done_name} =
@@ -1919,6 +2087,7 @@ if (defined($name)) {
 my $out = '';
 open(my $input, '<', \$pod) || die $!;
 open(my $output, '>', \$out) || die $!;
+require Pod::Text;
 Pod::Text->new(sentence => 0, width => 78)->parse_from_filehandle($input,
 								  $output);
 return $out;

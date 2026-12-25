@@ -18,6 +18,8 @@ import urllib.request
 import uuid
 import libvirt
 
+from ui_controller import api
+
 # Account and temporary CGI creation belong on the disposable host.
 if platform.system() != 'Linux' or os.geteuid() != 0:
     raise SystemExit('Run only on a disposable Linux VM as root')
@@ -62,16 +64,6 @@ def request(path, fields=None):
         page = response.read().decode()
     assert 'Error - Perl execution failed' not in page, 'CGI execution failed'
     return page
-
-
-# api(action, [fields]) uses the real signed controller and preserves
-# API errors.
-def api(action, fields=None):
-    result = json.loads(
-        request('/server-manager/api.cgi', {'action': action, **(fields or {})})
-    )
-    assert 'result' in result, result.get('error')
-    return result['result']
 
 
 # wait_job(job) follows the fixture's detached worker until its audit

@@ -215,7 +215,7 @@ Supplied descriptions explain the shipped settings. Each is translated as a comp
 
 Built-in Virtualmin template names update on save to match the edition, web server and PostgreSQL option. Installation size is omitted. Duplicate automatic names receive a numeric suffix. Manually renamed and copied templates keep their custom names. Default Template is never renamed automatically.
 
-The creation form always selects a template and plan; API callers select them explicitly. Creation defaults are edited on these pages. Module Configuration retains display, password generation and managed SSH key preferences. Manual field changes keep the selected preset. Deleting a custom default selects the built-in default again.
+The creation form always selects a template and plan. Dedicated API accounts can use their assigned defaults when a request omits either ID. Creation defaults are edited on these pages. Module Configuration retains display, password generation and managed SSH key preferences. Manual field changes keep the selected preset. Deleting a custom default selects the built-in default again.
 
 The Software section supports guest packages and Virtualmin installation in Cloudmin GPL. Cloudmin Pro adds preparation and final setup scripts, usable with or without Virtualmin.
 
@@ -243,7 +243,7 @@ Templates store settings rather than prepared disk images. Clone mode omits inst
 
 One form, based on Virtualmin's Create Virtual Server page:
 
-1. **New virtual machine details** starts open. Enter the name, choose a template and plan, and supply the password or SSH keys required by the login method. Pro templates also ask for the license serial and key.
+1. **New virtual machine details** starts open. Enter the name, choose a template and plan, and supply the password or SSH keys required by the login method. Virtualmin Pro templates also require a serial number and license key.
 2. **Image and storage**, **Resources**, **Access**, **Software**, **Network** and **Boot options** contain the editable template and plan settings. They start collapsed by default. Module Configuration controls which start open; selecting a template does not open or close them.
 3. Click **Create Virtual Machine**.
 
@@ -431,7 +431,7 @@ The products have separate purposes:
 | One compute host, unlimited virtual machines | Custom preparation and final setup scripts |
 | Packages and built-in Virtualmin GPL/Pro templates and installation | Image capture from virtual machines |
 | Images, clones, snapshots, live backups, schedules, retention and restore | Google Cloud Storage, Azure Blob Storage, B2, Dropbox and Drive backup destinations |
-| Local/mounted storage, SSH and S3-compatible backups | Planned: projects, quotas, self-service creation, usage accounting and automation credentials |
+| Local/mounted storage, SSH and S3-compatible backups, scoped API accounts | Planned: projects, quotas, self-service creation and usage accounting |
 | Consoles, SSH terminal, networks, bridges, storage and status | Later: object storage, block storage and load balancers |
 | Local CLI and remote API; planned Cloudmin 9 migration | |
 | Webmin users assigned to virtual machines, separate action grants and read-only mode | |
@@ -530,7 +530,7 @@ for Xen support in Cloudmin 10.
 | 1. Installable foundation | Installer, meta-packages, Cloudmin-Config, libvirt adapter, readiness checks | Implemented: installer refresh, RPM groups, NAT, firmware, nftables and readiness checks; clean-install matrix validation pending |
 | 2. First complete virtual machine | Image manager; create, start, console, stop, delete | Implemented, including deletion through the UI, API and CLI; full host qualification remains pending |
 | 3. Single-host management | Settings, disks, NICs, storage pools, networks, snapshots, clones, backups, audit | Implemented: offline virtual machine settings, disks, NICs, networks, storage pools, disk snapshots, full cloning, full backups, restore, backup schedules and retention; public cloud account tests pending |
-| 4. Cloudmin Connect and Pro tenancy | Connect GPL registration and cold moves; Connect Pro fleet capabilities; Cloudmin Pro projects, quotas, self-service and automation credentials | Pending |
+| 4. Cloudmin Connect and Pro tenancy | Connect GPL registration and cold moves; Connect Pro fleet capabilities; Cloudmin Pro projects, quotas and self-service | Pending |
 | 5. Legacy import and preview | Repeatable migration tests across file, LVM, NFS and adopted block storage; user preview | Pending |
 | 6. KVM release, Xen evaluation | Release gates, documentation, then Xen fixtures | Pending |
 

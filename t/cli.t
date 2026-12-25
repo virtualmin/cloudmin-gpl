@@ -120,6 +120,7 @@ my $cli =
 				? { %$machine, state => $state }
 				: [ { %$machine,
 					state => $state } ] if ($action eq 'machines');
+			return [] if $action eq 'api_accounts';
 			# Hardware, clone and capture preflights share
 			# the fixture revision.
 			return $settings
@@ -317,10 +318,13 @@ my %cases = (
 		[ 'create',
 		  [ '--name', 'new.example.com', '--template',
 		    'Default template',
-		    '--plan', 'Default plan', '--memory', '2G' ],
+		    '--plan', 'Default plan', '--memory', '2G',
+		    '--software', 'virtualmin-pro', '--serial-number-file', "$tmp/serial",
+		    '--license-key-file', "$tmp/password" ],
 		  { name => 'new.example.com', template => 'template-id',
-		    plan =>
-			    'plan-id', memory_mib => 2048, start => 1 } ],
+		    plan => 'plan-id', memory_mib => 2048, start => 1,
+		    software => 'virtualmin-pro', virtualmin_serial => '12345',
+		    virtualmin_key => 'test-secret' } ],
 	'clone-system' =>
 		[ 'clone',
 		  [ '--new-name', 'copy.example.com', '--mode',
@@ -498,6 +502,20 @@ my %cases = (
 		  { serial => '12345', license_key => 'test-secret' } ],
 	'download-ssh-key' =>
 		[ 'download_ssh_key', [ '--key', $job ], { key => $job } ],
+	'list-api-accounts' => [ 'api_accounts', [], {} ],
+	'create-api-account' => [ 'create_api_account',
+		[ '--name', 'monitor', '--password-file', "$tmp/password",
+		  '--templates', '*', '--plans', $job,
+		  '--default-template', $job, '--default-plan', $job ],
+		{ name => 'monitor', password => 'test-secret',
+		  templates => '*', plans => $job, template => $job,
+		  plan => $job } ],
+	'modify-api-account' => [ 'modify_api_account',
+		[ '--name', 'monitor', '--id', $job, '--enabled', 'no' ],
+		{ name => 'monitor', id => $job, enabled => 0 } ],
+	'delete-api-account' => [ 'delete_api_account',
+		[ '--name', 'monitor', '--id', $job, '--yes' ],
+		{ name => 'monitor', id => $job, confirm => 1 } ],
 	'list-ssh-keys' => [ 'ssh_keys', [ ], { } ],
 	'create-ssh-key' =>
 		[ 'save_ssh_key', [ '--name', 'Saved' ],
@@ -527,6 +545,9 @@ my %cases = (
 );
 open(my $pw, '>', "$tmp/password") ||
 	die $!; print $pw "test-secret\n"; close($pw);
+open(my $serial, '>', "$tmp/serial") || die $!;
+print $serial "12345\n";
+close($serial);
 
 # Every command has an independently specified request contract.
 is_deeply([ sort keys %cases ],
@@ -556,7 +577,7 @@ foreach my $command (@{Cloudmin::CLI::commands()}) {
 
 # The API action set comes from its public contract, not the CLI definitions.
 my @actions =
-	qw(mute_notifications unmute_notifications retry_notification notifications notification_config save_notification_target save_notification_rule set_notification_target_enabled set_notification_rule_enabled delete_notification_target delete_notification_rule test_notification_target download_ssh_key ssh_keys save_ssh_key delete_ssh_key guest_ssh_keys add_guest_ssh_key remove_guest_ssh_key license check_license change_license deregister_license storage register_pool pool_start pool_stop pool_autostart volume_review delete_volume pool_review unregister_pool options machines statistics statistics_export review create status list cancel cancel_cleanup recover discard start shutdown reboot suspend resume reset reset_password power_cycle force_off autostart snapshots snapshot_create snapshot_restore snapshot_delete bridges bridge_remove_review bridge_remove bridge_status bridge_confirm bridge_rollback settings update add_disk attach_disk detach_disk delete_disk grow_disk add_interface update_interface remove_interface change_media delete clone_options clone image_options capture_image backups backup backup_inspect restore);
+	qw(api_accounts create_api_account modify_api_account delete_api_account mute_notifications unmute_notifications retry_notification notifications notification_config save_notification_target save_notification_rule set_notification_target_enabled set_notification_rule_enabled delete_notification_target delete_notification_rule test_notification_target download_ssh_key ssh_keys save_ssh_key delete_ssh_key guest_ssh_keys add_guest_ssh_key remove_guest_ssh_key license check_license change_license deregister_license storage register_pool pool_start pool_stop pool_autostart volume_review delete_volume pool_review unregister_pool options machines statistics statistics_export review create status list cancel cancel_cleanup recover discard start shutdown reboot suspend resume reset reset_password power_cycle force_off autostart snapshots snapshot_create snapshot_restore snapshot_delete bridges bridge_remove_review bridge_remove bridge_status bridge_confirm bridge_rollback settings update add_disk attach_disk detach_disk delete_disk grow_disk add_interface update_interface remove_interface change_media delete clone_options clone image_options capture_image backups backup backup_inspect restore);
 my %mapped;
 foreach my $c (@{Cloudmin::CLI::commands()}) {
 	$mapped{$_} =
@@ -568,6 +589,97 @@ foreach my $c (@{Cloudmin::CLI::commands()}) {
 	}
 is_deeply([ sort keys %mapped ], [ sort @actions ],
 	  'all current API actions have a named command');
+
+# Public JSON uses the command's option names and the controller's resource IDs.
+# Compare the conversion to the expected requests from the named commands above.
+{
+	my %requests = (
+		'clone-system' => { id => $uuid, revision => 'current-revision',
+			'new-name' => 'copy.example.com', mode => 'unchanged',
+			'confirm-unchanged' => 'yes', start => 'no', autostart => 'no' },
+		'create-disk' => { id => $uuid, revision => 'current-revision',
+			pool => 'pool-id', disk => '10240M' },
+		'passwd-system' => { id => $uuid, user => 'cloudmin', password => 'test-secret' },
+		'set-pool-autostart' => { pool => 'pool-id', revision => 'pool-revision', enabled => 'no' },
+		'create-api-account' => { name => 'monitor', password => 'test-secret',
+			templates => '*', plans => $job, 'default-template' => $job, 'default-plan' => $job },
+		'delete-notification-rule' => { id => 'rule-id' },
+		'create-image' => { id => $uuid, revision => 'current-revision',
+			'image-name' => 'Base image', pool => 'pool-id', 'clean-credentials' => 'no' },
+		'change-license' => { serial => '12345', key => 'test-secret' },
+		'delete-api-account' => { id => $job, name => 'monitor', yes => 1 },
+		);
+	for my $name (sort keys %requests) {
+		my ($action, undef, $expected) = @{$cases{$name}};
+		for my $remote (0, 1) {
+			is_deeply(Cloudmin::CLI::api_input($action, $requests{$name}, $remote),
+				$expected, "$name and JSON agree (remote=$remote)");
+			}
+		}
+	is_deeply(Cloudmin::CLI::api_input('machines',
+		{ action => 'machines', version => 1, state => 'running' }, 0),
+		{ state => 'running' }, 'a matching action and version are accepted and removed');
+	eval { Cloudmin::CLI::api_input('create', { action => 'review', name => 'guest' }, 0) };
+	like($@, qr/action does not match/, 'create rejects a request marked as review');
+	eval { Cloudmin::CLI::api_input('machines', { version => 2 }, 0) };
+	like($@, qr/Unsupported API version/, 'local requests refuse unsupported versions');
+	for my $remote (0, 1) {
+		my $input = Cloudmin::CLI::api_input('review', { name => 'guest',
+			'serial-number' => '123', 'license-key' => 'fixture-key' }, $remote);
+		is_deeply([ @$input{qw(virtualmin_serial virtualmin_key)} ],
+			[ '123', 'fixture-key' ], "review maps the Virtualmin license fields (remote=$remote)");
+		}
+	is(Cloudmin::CLI::api_input('register_pool', { name => 'pool', group => 'vg' }, 1)->{autostart},
+		1, 'pool registration uses the CLI autostart default');
+	is(Cloudmin::CLI::api_input('save_ssh_key', { name => 'new' }, 1)->{source},
+		'generate', 'new keys use the CLI source default');
+	ok(!exists Cloudmin::CLI::api_input('save_ssh_key', { name => 'edit', key => $job }, 1)->{source},
+		'editing a key never requests generation');
+	my %edit = (id => $uuid, revision => 'current-revision', cpus => 2, memory => '2G');
+	is_deeply(Cloudmin::CLI::api_input('update', { %edit, 'memory-limit' => '4GiB',
+		'cpu-limit' => 4, desc => 'edit', bootmenu => 'no' }, 1),
+		{ id => $uuid, revision => 'current-revision', cpus => 2, memory_mib => 2048,
+		  memory_limit_mib => 4096, cpu_limit => 4, description => 'edit', bootmenu => 0 },
+		'HTTP uses named hardware flags, units and booleans');
+	is_deeply(Cloudmin::CLI::api_input('autostart', { id => $uuid, autostart => 'yes' }, 1),
+		{ id => $uuid, enabled => 1 }, 'autostart uses the modify-system option');
+	is_deeply(Cloudmin::CLI::api_input('backup', { id => $uuid, 'dest-mode' => 'ssh',
+		'dest-path' => '/archive', 'dest-password' => 'test-secret' }, 1),
+		{ id => $uuid, target => { mode => 'ssh', path => '/archive', password => 'test-secret' } },
+		'destination options build the backup target');
+	for my $keys ("one\0two", [qw(one two)]) {
+		is_deeply(Cloudmin::CLI::api_input('review',
+			{ name => 'vm', 'ssh-key' => $keys }, 1),
+			{ name => 'vm', ssh_keys => "one\ntwo" }, 'form and JSON keys agree');
+		}
+	# Exercise the file-reading CLI path and local JSON with the same nested edit.
+	my $changes = [{ action => 'grow_disk', target => 'vda', disk => '2T' }];
+	open(my $fh, '>', "$tmp/changes") or die $!;
+	print $fh convert_to_json($changes);
+	close($fh);
+	my (undef, undef, undef, $calls) = run_cli([ qw(modify-system --id),
+		$uuid, '--changes-file', "$tmp/changes" ]);
+	my ($update) = grep { $_->[0] eq 'update' } @$calls;
+	is_deeply($update->[1], Cloudmin::CLI::api_input('update',
+		{ %edit, changes => $changes }, 0), 'local device edits match --changes-file');
+	is($update->[1]->{changes}->[0]->{disk_gib}, 2048, 'nested disk uses the same units');
+	for my $bad (
+		[update => { %edit, changes => $changes }],
+		[update => { %edit, memory_mib => 1 }],
+		[update => { %edit, memory => '1 Gibberish' }],
+		[update => { %edit, desc => [qw(two values)] }],
+		[create => { name => 'vm', memory => '1G' }],
+		[review => { name => 'vm', disk => 20 }],
+		[review => { name => 'vm', 'password-file' => "$tmp/password" }],
+		[review => { name => 'vm', 'ssh-key' => [{}] }],
+		[autostart => { id => $uuid, autostart => 'maybe' }],
+		[reset => { id => $uuid, yes => 'no' }],
+		[pool_start => { id => 'pool-id', revision => 'pool-revision' }],
+		[register_pool => { name => 'pool', path => '/files', group => 'vg' }]) {
+		ok(!eval { Cloudmin::CLI::api_input(@$bad, 1); 1 },
+			"$bad->[0] refuses invalid or unavailable HTTP fields");
+		}
+}
 
 # Read formats retain structured data, format sizes and expose exact selectors.
 my ($code, $out, $err, $calls) = run_cli([ 'list-systems' ]);
@@ -625,16 +737,11 @@ is($err, '', 'JSON does not write progress');
 ($code, $out) =
 	run_cli([ 'list-systems', '--id-only' ]); is($out, "$uuid\n",
 						     'id-only');
-# Repeated selectors are alternatives, while separate filters narrow the result.
-($code, $out) =
-	run_cli([ 'list-systems', '--name', 'missing', '--name',
-		  'guest.example.com',
-		  '--state', 'stopped', '--json' ]);
-is(scalar(@{convert_from_json($out)->{data}}), 1,
-   'repeated name alternatives and state filter combine');
-($code, $out) = run_cli([ 'list-systems', '--state', 'running', '--json' ]);
-is_deeply(convert_from_json($out)->{data}, [ ],
-	  'empty filter result is an array');
+# The CLI sends repeated names and the state filter in one request.
+($code, $out, $err, $calls) = run_cli([ qw(list-systems --name missing
+	--name guest.example.com --state stopped --json) ]);
+is_deeply($calls->[0], [ 'machines', { name => [qw(missing guest.example.com)],
+	state => 'stopped' } ], 'CLI sends repeated selectors and state together');
 # Creation and bridge reviews must not call their mutating counterparts.
 ($code, $out, $err, $calls) =
 	run_cli([ 'create-system', '--name', 'new.example.com', '--review',

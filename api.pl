@@ -17,11 +17,12 @@ $0 = "$FindBin::Bin/$FindBin::Script";
 chdir($FindBin::Bin) || die $!;
 }
 require './server-manager-lib.pl';
+require './lib/Cloudmin/CLI.pm';
 my $action = shift(@ARGV) || 'options';
 my $input = { };
 my $ok = eval {
 	# Only actions with request fields read stdin.
-	if ($action !~ /\A(?:options|list|backups|bridges|storage|license)\z/) {
+	if ($action !~ /\A(?:api_accounts|options|list|backups|bridges|storage|license)\z/) {
 		# Machine and saved-key inventories accept optional selectors.
 		# Other actions require JSON, even bridge_status
 		# with no transaction ID.
@@ -42,10 +43,11 @@ my $ok = eval {
 		die "Request must be a JSON object\n"
 			if (ref($input) ne 'HASH');
 		}
+	$input = Cloudmin::CLI::api_input($action, $input, 0);
 	# Local root reviews and mutations retain the browser token contract.
+	my %read = map { $_ => 1 } Cloudmin::CLI::read_actions();
 	$input->{'token'} ||= get_image_jobs()->form_token('root')
-		if (
-			$action !~ /\A(?:notifications|notification_config|options|machines|statistics|statistics_export|settings|status|list|snapshots|clone_options|image_options|backups|bridges|bridge_status|storage|license|ssh_keys|guest_ssh_keys)\z/);
+		unless $read{$action};
 	my $result = call_vm_api(1, $action, $input);
 	# Options give clients a token for their subsequent creation request.
 	$result->{'token'} = get_image_jobs()->form_token('root')

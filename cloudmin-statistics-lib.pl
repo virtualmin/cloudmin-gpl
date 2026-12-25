@@ -54,7 +54,7 @@ sub call_statistics_api
 {
 my ($action, $input) = @_;
 my $id = $input->{id};
-# Exports and requests without a VM ID expose host data to administrators only.
+# Host history and exports require host access for the requested action.
 if ($action eq 'statistics_export' || !defined($id) || $id eq 'host') {
 	require_access('host');
 	}
@@ -146,7 +146,7 @@ my %labels =
 	mount_usage seconds minutes hour hours day days);
 # Host traffic describes uplinks, while guest traffic describes virtual NICs.
 $labels{network} = $text{statistics_host_network} if ($host);
-my $settings = { owner => $owner, api => "$prefix/server-manager/api.cgi",
+my $settings = { owner => $owner, api => "$prefix/server-manager/statistics.cgi",
 		 assets => "$prefix/unauthenticated/js/", css =>
 								  "$prefix/unauthenticated/css/",
 		 labels => \%labels };

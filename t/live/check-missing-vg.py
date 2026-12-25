@@ -70,7 +70,7 @@ def main():
             for stop in (0, 1):
                 run('virsh', 'pool-define', str(definition))
                 pool_id = run('virsh', 'pool-uuid', pool)
-                review = api('pool_review', {'id': pool_id, 'stop': stop})
+                review = api('pool_review', {'pool': pool_id, 'stop': stop})
                 assert (
                     not review['stop_required']
                     and not review['usage']['reason']
@@ -101,16 +101,16 @@ def main():
                         <devices><disk type='block' device='disk'><driver name='qemu' type='raw'/>
                         <source dev='{path}'/><target dev='vda' bus='virtio'/></disk></devices></domain>""")
                     run('virsh', 'define', str(domain))
-                    blocked = api('pool_review', {'id': pool_id, 'stop': stop})
+                    blocked = api('pool_review', {'pool': pool_id, 'stop': stop})
                     assert 'still referenced' in blocked['usage']['reason'], (
                         blocked
                     )
                     error = api(
                         'unregister_pool',
                         {
-                            'id': pool_id,
+                            'pool': pool_id,
                             'stop': stop,
-                            'confirm': 1,
+                            'yes': 1,
                             'revision': review['revision'],
                         },
                         expected=1,
@@ -124,9 +124,9 @@ def main():
                     api(
                         'unregister_pool',
                         {
-                            'id': pool_id,
+                            'pool': pool_id,
                             'stop': 1,
-                            'confirm': 1,
+                            'yes': 1,
                             'revision': review['revision'],
                         },
                     )

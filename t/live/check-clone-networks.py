@@ -606,11 +606,11 @@ def finish_source(guest):
 def settings(mode, kind, number):
     n = 220 + ('nat', 'route', 'isolated', 'bridge').index(mode)
     gateway = 2 if mode == 'bridge' else 1
-    fields = {'network': networks[mode], 'address_mode': 'dhcp'}
+    fields = {'network': networks[mode], 'address-mode': 'dhcp'}
     if kind != 'dhcp':
         # Single-family cases omit the other family entirely,
         # exposing fallbacks.
-        fields['address_mode'] = 'static'
+        fields['address-mode'] = 'static'
         if kind != 'ipv4':
             # IPv6-only and dual-stack cases need an explicit IPv6 gateway.
             fields.update(
@@ -665,7 +665,7 @@ def verify(domain, fields, mode, old_addresses):
         if fields.get(field):
             # Every requested static address must be present after boot.
             assert fields[field].split('/')[0] in addresses, (field, addresses)
-    if fields['address_mode'] == 'static':
+    if fields['address-mode'] == 'static':
         # DHCP or SLAAC must not add an address in an omitted family.
         assert len(addresses) == len(
             [f for f in ('ipv4', 'ipv6') if fields.get(f)]
@@ -707,7 +707,7 @@ def verify(domain, fields, mode, old_addresses):
         # Test traffic only for configured families and their forwarding mode.
         if (
             family == '4'
-            and fields.get('address_mode') == 'static'
+            and fields.get('address-mode') == 'static'
             and not fields.get('ipv4')
         ):
             # IPv6-only guests have no IPv4 path to probe.
@@ -790,14 +790,14 @@ try:
             {
                 'id': source.UUIDString(),
                 'revision': choices['revision'],
-                'name': prefix + '-' + str(number) + '-' + mode,
+                'new-name': prefix + '-' + str(number) + '-' + mode,
                 'hostname': f'copy{number}.example.test',
                 'username': 'clonefixture',
-                'auth_type': 'keys',
-                'ssh_keys': key.with_suffix('.pub').read_text(),
+                'auth-type': 'keys',
+                'ssh-key': key.with_suffix('.pub').read_text(),
                 'start': 1,
                 'autostart': 0,
-                'host_ssh_key': 0,
+                'host-ssh-key': 0,
                 'pool': pool.UUIDString(),
                 **fields,
             },
@@ -868,12 +868,12 @@ try:
     fields = {
         'id': source.UUIDString(),
         'revision': choices['revision'],
-        'name': prefix + '-unchanged',
+        'new-name': prefix + '-unchanged',
         'pool': pool.UUIDString(),
         'network': choices['network'],
-        'auth_type': 'keys',
+        'auth-type': 'keys',
         'username': 'clonefixture',
-        'ssh_keys': key.with_suffix('.pub').read_text(),
+        'ssh-key': key.with_suffix('.pub').read_text(),
         'start': 0,
         'autostart': 0,
     }
@@ -886,7 +886,7 @@ try:
         # Successful submission would bypass the supported preparation boundary.
         raise AssertionError('Prepared multi-NIC clone was accepted')
     unchanged = api(
-        'clone', {**fields, 'clone_mode': 'unchanged', 'confirm_unchanged': 1}
+        'clone', {**fields, 'mode': 'unchanged', 'confirm-unchanged': 1}
     )
     # The explicit unchanged path preserves attachments but starts stopped.
     state['jobs'].append(unchanged['id'])

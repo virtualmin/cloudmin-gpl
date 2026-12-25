@@ -178,7 +178,7 @@ sub credentials
 my ($software, $serial, $key) = @_;
 # GPL and package-only setup must not retain supplied Pro credentials.
 return { } if (($software || '') ne 'virtualmin-pro');
-die "Enter the Virtualmin Pro license serial and key for this virtual machine\n"
+die "Enter the Virtualmin Pro serial number and license key for this virtual machine\n"
 	if (!defined($serial) || ref($serial) || $serial !~ /\A[0-9]{1,20}\z/ ||
 	    !defined($key) || ref($key) ||
 	    $key !~ /\A[A-Za-z0-9_-]{1,256}\z/);

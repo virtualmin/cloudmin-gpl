@@ -1,9 +1,10 @@
 # Install the host command when Webmin installs or upgrades this module.
 use strict;
 use warnings;
+use File::Basename ();
 require 'server-manager-lib.pl';
 our ($config_directory, $var_directory, $root_directory,
-     $module_root_directory);
+     $module_root_directory, $module_name);
 
 # cloudmin_cli_shell_quote(value) quotes configured paths for a POSIX shell.
 sub cloudmin_cli_shell_quote
@@ -38,11 +39,38 @@ exec $perl cli.pl "\$\@"
 EOF_WRAPPER
 }
 
-# module_install() installs the CLI wrapper, collector and scheduled callbacks.
+# setup_cloudmin_api_auth() makes MiniServ prompt for HTTP Basic credentials
+# on the API endpoint while keeping normal browser sessions for the UI.
+sub setup_cloudmin_api_auth
+{
+my $file = get_miniserv_config_file();
+my $path = "/$module_name/api.cgi";
+my %miniserv;
+lock_file($file);
+if (!get_miniserv_config(\%miniserv)) {
+	unlock_file($file);
+	die "Cannot read $file\n";
+	}
+my @paths = split(' ', $miniserv{'sessiononly'} // '');
+my $add = !grep { $_ eq $path } @paths;
+if ($add) {
+	$miniserv{'sessiononly'} = join(' ', @paths, $path);
+	put_miniserv_config(\%miniserv);
+	}
+unlock_file($file);
+return unless $add;
+# MiniServ checks its reload flag even when its PID file is missing.
+my $dir = $miniserv{'pidfile'} ? File::Basename::dirname($miniserv{'pidfile'})
+			      : $var_directory;
+write_file_contents($miniserv{'reloadflag'} || "$dir/reload-flag", '');
+}
+
+# module_install() sets up API authentication, CLI, collector and callbacks.
 sub module_install
 {
 die "Install the Cloudmin command on its Linux host as root\n"
 	unless $^O eq 'linux' && $< == 0;
+setup_cloudmin_api_auth();
 # Replace the wrapper atomically so upgrades cannot leave a partial script.
 my $path = '/usr/sbin/cloudmin';
 local *CLOUDMIN_CLI;

@@ -4,20 +4,17 @@ Exercise the installed cloudmin command on a disposable Linux Cloudmin host.
 """
 
 import argparse
-import http.cookiejar
 import json
 import math
 import os
 from pathlib import Path
 import secrets
 import socket
-import ssl
 import subprocess
 import tempfile
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
+
+from api_auth import admin, dedicated_api
 
 
 # run(args, [expected=0], [input=None], [timeout=600]) checks the exit status.
@@ -96,91 +93,20 @@ def check_access(module):
     rows = data(['list-systems'])
     assert rows, 'Access checks need one existing guest to read'
     uuid, name = rows[0]['id'], rows[0]['name']
-    username = 'cloudmin-ui-check-' + secrets.token_hex(4)
-    helper = module / 't/live/webmin-user.pl'
-    # Connect to the test host's local Webmin without a proxy.
-    base = 'https://127.0.0.1:10000'
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}),
-        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
-        urllib.request.HTTPSHandler(context=ssl._create_unverified_context()),
-    )
-
-    # account(action, [payload=""]) passes setup data to the helper on stdin.
-    def account(action, payload=''):
-        subprocess.run(
-            ['perl', str(helper), action, 'authentic-theme', username],
-            input=payload,
-            text=True,
-            check=True,
-            capture_output=True,
-            timeout=30,
-        )
-
-    # request(path, [fields=None]) returns the response body using session
-    # cookies. fields selects a form POST; omitted fields select GET.
-    def request(path, fields=None):
-        body = (
-            urllib.parse.urlencode(fields).encode()
-            if fields is not None
-            else None
-        )
-        req = urllib.request.Request(
-            base + path,
-            data=body,
-            headers={'Referer': base + '/server-manager/'},
-        )
-        try:
-            response = opener.open(req, timeout=30)
-        # API error bodies are part of the assertions, not transport exceptions.
-        except urllib.error.HTTPError as error:
-            response = error
-        with response:
-            return response.read().decode()
-
-    # machines([selector=None]) decodes a token-free inventory response.
-    # selector is an exact name or UUID; omission requests the visible list.
-    def machines(selector=None):
-        query = {'action': 'machines'}
-        # Raw inventory accepts an exact name or UUID in the same id field.
-        if selector is not None:
-            query['id'] = selector
-        return json.loads(
-            request('/server-manager/api.cgi?' + urllib.parse.urlencode(query))
-        )
-
-    # Keep the temporary Webmin password in memory and pass it only over stdin.
-    password = secrets.token_urlsafe(36)
-    account('create', password + '\n')
-    try:
-        account('acl', json.dumps({'admin': 0, 'vms': uuid}))
-        request('/session_login.cgi')
-        request(
-            '/session_login.cgi',
-            {'user': username, 'pass': password, 'page': '/server-manager/'},
-        )
-        visible = machines()
+    with dedicated_api('machines', vms=uuid) as (api, modify):
+        visible = api('machines')
         assert visible['version'] == 1 and [
-            r['id'] for r in visible['result']
+            row['id'] for row in visible['result']
         ] == [uuid]
-        assert machines(name)['result']['id'] == uuid
-        assert machines(uuid)['result']['id'] == uuid
-        # Read-only policy must preserve permitted inventory reads.
-        account('readonly', '1\n')
-        assert machines()['result'] == visible['result'], (
-            'Read-only viewers lost inventory access'
-        )
-        # Check that access revocation takes effect within the same session.
-        account('acl', json.dumps({'admin': 0, 'vms': ''}))
-        assert machines()['result'] == []
-        hidden, missing = (
-            machines(uuid),
-            machines('cloudmin-cli-missing-' + secrets.token_hex(8)),
-        )
+        assert api('machines', {'name': name}, get=True)['result']['id'] == uuid
+        assert api('machines', {'id': uuid}, get=True)['result']['id'] == uuid
+        assert 'token' not in api('options')['result']
+        # Removing the assignment must affect the same client's next read.
+        modify(vms='')
+        assert api('machines')['result'] == []
+        hidden = api('machines', {'id': uuid}, get=True)
+        missing = api('machines', {'id': 'missing-' + secrets.token_hex(8)}, get=True)
         assert hidden['error'] == missing['error'] and 'result' not in hidden
-    # Remove the temporary account even if an access assertion fails.
-    finally:
-        account('delete')
     # Both entry points must refuse an unprivileged shell before initializing
     # the installed module.
     for command in (['/usr/sbin/cloudmin'], ['perl', str(module / 'cli.pl')]):
@@ -196,128 +122,99 @@ def check_access(module):
             and not result.stdout
         )
     print(
-        'PASS HTTP GET inventory, assigned guests, read-only access, hidden identities and root guards',
+        'PASS HTTP inventory, VM assignment and revocation, hidden identities and root guards',
         flush=True,
     )
 
 
-# check_storage_access(module, pool) tests HTTP storage ACLs on a fixture pool.
-def check_storage_access(module, pool):
-    helper = module / 't/live/webmin-user.pl'
-    username = 'cloudmin-ui-check-' + secrets.token_hex(4)
-    password = secrets.token_urlsafe(36)
-    base = 'https://127.0.0.1:10000'
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}),
-        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
-        urllib.request.HTTPSHandler(context=ssl._create_unverified_context()),
-    )
+# check_vm_fields(uuid, pool, api_jobs) applies HTTP edits and checks them through the CLI.
+def check_vm_fields(uuid, pool, api_jobs):
+    with dedicated_api('settings update add_disk autostart status') as (api, _):
+        token = api('options')['result']['token']
+        submit = {'id': uuid, 'token': token}
+        for action, fields in [
+            ('update', {'memory': '896M', 'cpus': 1, 'desc': 'HTTP fixture'}),
+            ('add_disk', {'disk': '128M', 'pool': pool}),
+        ]:
+            current = data(['get-system', '--id', uuid])
+            args = dict(submit, **fields, revision=current['revision'],
+                        attempt=secrets.token_hex(16))
+            job = api(action, args)['result']
+            api_jobs.append(job['id'])
+            deadline = time.monotonic() + 120
+            while job['state'] not in ('complete', 'failed', 'cancelled'):
+                assert time.monotonic() < deadline, 'HTTP job did not finish'
+                time.sleep(1)
+                job = api('status', {'job': job['id']}, get=True)['result']
+            assert job['state'] == 'complete', job.get('error')
+            assert api(action, args)['result']['id'] == job['id']
+            saved = data(['get-system', '--id', uuid])
+            if action == 'update':
+                assert saved['memory_mib'] == 896 and saved['description'] == fields['desc']
+            else:
+                targets = {d['target'] for d in current['disks']}
+                added = [d for d in saved['disks'] if d['target'] not in targets]
+                assert len(added) == 1
+                assert added[0]['volume_info']['capacity'] == 128 * 1024**2
+        assert 'result' in api('autostart', dict(submit, autostart='yes'))
+        assert data(['list-systems', '--id', uuid])[0]['autostart'] is True
+        assert 'result' in api('autostart', dict(submit, autostart='no'))
+        assert data(['list-systems', '--id', uuid])[0]['autostart'] is False
+    print('PASS HTTP sizes, description, retries and autostart read back via CLI', flush=True)
 
-    # account(action, [payload]) changes only this temporary account.
-    def account(action, payload=''):
-        subprocess.run(
-            ['perl', str(helper), action, 'authentic-theme', username],
-            input=payload,
-            text=True,
-            check=True,
-            capture_output=True,
-            timeout=30,
-        )
 
-    # request(path, [fields]) uses a local session without printing credentials.
-    def request(path, fields=None):
-        body = (
-            urllib.parse.urlencode(fields).encode()
-            if fields is not None
-            else None
-        )
-        req = urllib.request.Request(
-            base + path,
-            data=body,
-            headers={'Referer': base + '/server-manager/'},
-        )
-        try:
-            response = opener.open(req, timeout=30)
-        except urllib.error.HTTPError as error:
-            response = error
-        with response:
-            return response.read().decode()
-
-    # api(action, [fields]) decodes GET inventory or a form POST response.
-    def api(action, fields=None):
-        if fields is None:
-            # Omitting fields deliberately tests the HTTP GET contract.
-            return json.loads(
-                request('/server-manager/api.cgi?action=' + action)
-            )
-        # Supplied fields use POST, including reviews that issue revisions.
-        return json.loads(
-            request('/server-manager/api.cgi', {'action': action, **fields})
-        )
-
-    # Use a temporary administrator and keep its credentials inside the fixture.
-    account('create', password + '\n')
-    try:
-        request('/session_login.cgi')
-        request(
-            '/session_login.cgi',
-            {'user': username, 'pass': password, 'page': '/server-manager/'},
-        )
+# check_storage_access(pool, path) exercises HTTP storage grants on a fixture pool.
+def check_storage_access(pool, path):
+    with dedicated_api('storage pool_autostart') as (api, modify):
         assert any(
             p['uuid'] == pool['uuid'] for p in api('storage')['result']['pools']
         )
         token = api('options')['result']['token']
         # Refuse GET and bad tokens before accepting the same valid mutation.
         fields = {
-            'id': pool['uuid'],
+            'pool': pool['uuid'],
             'revision': pool['revision'],
-            'enabled': 0,
+            'enabled': 'no',
             'token': token,
         }
-        assert 'error' in api('pool_autostart'), (
+        assert 'Use POST' in api('pool_autostart')['error'], (
             'HTTP GET must not mutate storage'
         )
         assert 'error' in api('pool_autostart', {**fields, 'token': 'invalid'})
         changed = api('pool_autostart', fields)['result']
         assert not changed['autostart'], changed
         fields['revision'] = changed['revision']
-        # Read-only administrators retain inventory but lose reviews and writes.
-        account('readonly', '1\n')
-        assert 'result' in api('storage')
-        for action in (
-            'register_pool',
-            'pool_start',
-            'pool_stop',
-            'pool_autostart',
-            'volume_review',
-            'delete_volume',
-            'pool_review',
-            'unregister_pool',
-        ):
-            assert 'error' in api(action, fields), action
-        # Delegated machine grants never expose the host's storage inventory.
-        account('readonly', '0\n')
-        account('acl', json.dumps({'admin': 0, 'power': 1, 'vms': '*'}))
-        assert 'error' in api('storage')
-        for action in (
-            'volume_review',
-            'pool_review',
-            'pool_autostart',
-            'delete_volume',
-            'unregister_pool',
-        ):
-            assert 'error' in api(action, fields), action
-    finally:
-        # Remove the account even when a permission assertion fails.
-        account('delete')
+        # Use the correct fields for each action so a parser error cannot
+        # masquerade as enforcement of a revoked grant.
+        selected = {'pool': pool['uuid'], 'revision': changed['revision']}
+        volume = {'pool': pool['uuid'], 'volume': 'unused'}
+        requests = {
+            'register_pool': {'name': pool['name'], 'path': str(path)},
+            'pool_start': selected,
+            'pool_stop': selected,
+            'pool_autostart': fields,
+            'volume_review': volume,
+            'delete_volume': dict(selected, volume='unused', yes=1),
+            'pool_review': {'pool': pool['uuid']},
+            'unregister_pool': dict(selected, yes=1),
+        }
+        # Revoking writes can leave inventory available or remove it too.
+        for grant in ('storage', 'start'):
+            modify(actions=grant)
+            assert ('result' in api('storage')) == (grant == 'storage')
+            if grant == 'storage':
+                assert 'token' not in api('options')['result']
+            for action, args in requests.items():
+                reply = api(action, dict(args, token=token))
+                assert 'not allowed' in reply.get('error', ''), action
     print(
-        'PASS HTTP storage inventory, POST/token checks, read-only and delegated refusals',
+        'PASS HTTP storage inventory, POST and token checks, and revocation of write and inventory grants',
         flush=True,
     )
 
 
-# check_storage(module) exercises synchronous CLI storage commands and cleanup.
-def check_storage(module):
+# check_storage() exercises synchronous CLI storage commands and cleanup.
+def check_storage():
     name = 'cloudmin-cli-storage-' + secrets.token_hex(4)
     before = {p['uuid'] for p in data(['list-pools'])}
     with tempfile.TemporaryDirectory(
@@ -351,8 +248,7 @@ def check_storage(module):
                 ['set-pool-autostart', '--pool', uuid, '--enabled', 'yes']
             )['autostart']
             check_storage_access(
-                module,
-                next(p for p in data(['list-pools']) if p['uuid'] == uuid),
+                next(p for p in data(['list-pools']) if p['uuid'] == uuid), path,
             )
             # A raw file needs no OS image and lets the test prove
             # data preservation.
@@ -389,7 +285,7 @@ def check_storage(module):
                 'pool': uuid,
                 'volume': spare.name,
                 'revision': 'stale',
-                'confirm': 1,
+                'yes': 1,
             }
             run(['api', 'delete_volume'], expected=1, input=json.dumps(stale))
             assert spare.exists(), 'Stale review must preserve the disk'
@@ -427,7 +323,7 @@ def check_storage(module):
                 ['api', 'unregister_pool'],
                 expected=1,
                 input=json.dumps(
-                    {'id': uuid, 'revision': 'stale', 'confirm': 1}
+                    {'pool': uuid, 'revision': 'stale', 'yes': 1}
                 ),
             )
             data(['unregister-pool', '--pool', uuid, '--yes'])
@@ -515,7 +411,7 @@ def main():
     if args.access_only:
         check_access(module)
         return
-    check_storage(module)
+    check_storage()
     if args.storage_only:
         # Storage checks need no imported OS image or fixture guest.
         return
@@ -604,19 +500,25 @@ def main():
             str(password),
             '--no-start',
         ]
+        api_jobs = []
         # Verify that review creates no guest and creation waits for its job.
         try:
             review = data([*creation, '--review'])
             assert review['name'] == name and review['password_set']
+            local = admin('review', name=name, image=image['id'], pool=pool['id'],
+                          network=networks[0]['key'], cpus=1, memory='1G', disk=f'{disk}G',
+                          username=username, start='no', password=password.read_text().strip(),
+                          **{'auth-type': 'password'})
+            for field in ('memory_mib', 'disk_gib', 'password_set', 'start'):
+                assert local[field] == review[field], field
             assert not data(['list-systems', '--name', name])
             created = data(creation)
             assert created['state'] == 'complete', created
             guest = data(['get-system', '--name', name])
             uuid = guest['id']
-            assert (
-                guest['summary']['name'] == name
-                and guest['summary']['disk_gib'] == disk
-            )
+            assert guest['summary']['name'] == name
+            # A new guest may not have a statistics sample yet.
+            assert guest['disks'][0]['volume_info']['capacity'] == disk * 1024**3
             assert data(['get-system', '--id', uuid])['id'] == uuid
             assert (
                 data(['get-job', '--job', created['id']])['state'] == 'complete'
@@ -665,6 +567,7 @@ def main():
             run(['shutdown-system', '--name', name, '--no-wait'])
             state(name, 'stopped')
             print('PASS asynchronous start and clean shutdown', flush=True)
+            check_vm_fields(uuid, pool['id'], api_jobs)
             # Test hardware edits with a real revision and background job.
             edited = data(
                 [
@@ -726,7 +629,7 @@ def main():
                 assert deleted['state'] == 'complete', deleted
             # Remove journals only after deleting the fixture guest and volumes.
             subprocess.run(
-                ['perl', str(module / 't/live/cli-fixture.pl'), name, username],
+                ['perl', str(module / 't/live/cli-fixture.pl'), name, username, *api_jobs],
                 check=True,
                 timeout=60,
             )

@@ -17,6 +17,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from ui_controller import controller
+
 # Webmin account and configuration changes belong on the disposable VM.
 if platform.system() != 'Linux' or os.geteuid() != 0:
     raise SystemExit('Run only on a disposable Linux VM as root')
@@ -212,8 +214,8 @@ try:
         Use optional API validation to test defaults without creating a guest.
         """
         # Keep host capacity checks from masking the credential validation.
-        page = request(
-            '/server-manager/api.cgi',
+        result = controller(
+            'cloudmin-ui-check',
             dict(
                 fields,
                 action='review',
@@ -222,7 +224,6 @@ try:
                 memory_mib_units=str(1024**2),
             ),
         )
-        result = json.loads(page)
         assert 'result' in result, result.get('error', 'API validation failed')
         assert 'password_hash' not in result['result'], (
             'API exposed a password hash'
@@ -238,11 +239,11 @@ try:
             'page': '/server-manager/index.cgi',
         },
     )
-    jobs_before = json.loads(request('/server-manager/api.cgi?action=list'))[
+    jobs_before = controller('cloudmin-ui-check', {'action': 'list'})[
         'result'
     ]
     # Installer ISOs bypass cloud-init and cannot exercise login defaults.
-    images = json.loads(request('/server-manager/api.cgi?action=options'))[
+    images = controller('cloudmin-ui-check', {'action': 'options'})[
         'result'
     ]['images']
     cloud_image = next(
@@ -409,7 +410,7 @@ try:
         manual_result
     ), 'Manual password validation failed'
     assert (
-        json.loads(request('/server-manager/api.cgi?action=list'))['result']
+        controller('cloudmin-ui-check', {'action': 'list'})['result']
         == jobs_before
     ), 'Validation created a VM job'
     print(

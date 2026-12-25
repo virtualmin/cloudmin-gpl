@@ -20,6 +20,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from ui_controller import controller, ui_result
+
 # This test changes libvirt resources and module policy on its Linux test host.
 if sys.platform != 'linux' or os.geteuid() != 0:
     raise SystemExit('Run on a disposable Linux Cloudmin test host as root')
@@ -58,42 +60,20 @@ def run(args, data=None):
     )
 
 
-# request(path, [fields], [json_body]) uses this fixture's local Webmin session.
-# Without fields, send GET; otherwise encode the mapping as form data or JSON.
-# json_body defaults to false. path is relative to the guest's Webmin URL.
-def request(path, fields=None, json_body=False):
-    body = (
-        None
-        if fields is None
-        else (
-            json.dumps(fields) if json_body else urllib.parse.urlencode(fields)
-        ).encode()
-    )
-    req = urllib.request.Request(
-        base + path,
-        data=body,
-        headers={
-            'Referer': base + '/server-manager/index.cgi',
-            'Content-Type': 'application/json'
-            if json_body
-            else 'application/x-www-form-urlencoded',
-        },
-    )
+def request(path, fields=None):
+    # Send form data only for POST requests.
+    headers = {'Referer': base + '/server-manager/index.cgi'}
+    body = None
+    if fields is not None:
+        body = urllib.parse.urlencode(fields).encode()
+    req = urllib.request.Request(base + path, data=body, headers=headers)
     return opener.open(req, timeout=120).read().decode()
 
 
-# api(action, [fields]) returns the public result or fails on an API error.
-# fields defaults to an empty mapping; failures omit the submitted fields.
+# api(action, [fields]) runs the UI controller as the fixture Webmin user
+# and returns its result, failing on an error.
 def api(action, fields=None):
-    reply = json.loads(
-        request(
-            '/server-manager/api.cgi',
-            {'action': action, **(fields or {})},
-            True,
-        )
-    )
-    assert 'result' in reply, reply.get('error', 'Missing API result')
-    return reply['result']
+    return ui_result(username, action, fields)
 
 
 # installer(value) changes only the tested config key, preserving other
@@ -214,18 +194,15 @@ with tempfile.TemporaryDirectory(prefix='cloudmin-settings-') as directory:
         error = 'Virtualmin installation is disabled in Module Configuration'
         for action in ('review', 'create'):
             # A blank name prevents resource creation even if policy regresses.
-            reply = json.loads(
-                request(
-                    '/server-manager/api.cgi',
-                    {
-                        **fields,
-                        'name': '',
-                        'software': 'none',
-                        'action': action,
-                        'token': token,
-                    },
-                    True,
-                )
+            reply = controller(
+                username,
+                {
+                    **fields,
+                    'name': '',
+                    'software': 'none',
+                    'action': action,
+                    'token': token,
+                },
             )
             assert error in reply.get('error', ''), reply.get(
                 'error', 'Policy was bypassed'
@@ -281,20 +258,17 @@ with tempfile.TemporaryDirectory(prefix='cloudmin-settings-') as directory:
         for software in ('virtualmin-gpl', 'virtualmin-pro'):
             for action in ('review', 'create'):
                 # A blank create name prevents allocation if policy regresses.
-                reply = json.loads(
-                    request(
-                        '/server-manager/api.cgi',
-                        {
-                            **fields,
-                            'software': software,
-                            'action': action,
-                            'token': token,
-                            'name': fields['name']
-                            if action == 'review'
-                            else '',
-                        },
-                        True,
-                    )
+                reply = controller(
+                    username,
+                    {
+                        **fields,
+                        'software': software,
+                        'action': action,
+                        'token': token,
+                        'name': fields['name']
+                        if action == 'review'
+                        else '',
+                    },
                 )
                 assert error in reply.get('error', ''), (
                     'Explicit installer request was not rejected'

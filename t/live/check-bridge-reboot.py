@@ -191,8 +191,8 @@ if action == 'prepare':
             pool=pool['id'],
             network=network['key'],
             cpus=2,
-            memory_mib=1024,
-            disk_gib=max(
+            memory=1024,
+            disk=max(
                 12,
                 math.ceil(
                     max(
@@ -203,10 +203,10 @@ if action == 'prepare':
                 ),
             ),
             username='vmfixture',
-            ssh_keys=(work / 'identity.pub').read_text(),
+            **{'ssh-key': (work / 'identity.pub').read_text()},
             start=1,
             autostart=1,
-            address_mode='dhcp',
+            **{'address-mode': 'dhcp'},
             token=options['token'],
         ),
     )

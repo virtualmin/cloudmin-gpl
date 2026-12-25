@@ -27,6 +27,15 @@ close($lang);
 
 require "$Bin/../cloudmin-pages.pl";
 
+# section_state(html, name) reads the initial state of a Webmin accordion.
+sub section_state
+{
+my ($html, $name) = @_;
+my ($tag) = $html =~ /(<details\b[^>]*data-name=['"]\Q$name\E['"][^>]*>)/;
+return undef unless defined($tag);
+return $tag =~ /\sopen\b/ ? 'open' : 'closed';
+}
+
 # Model a ready host with one running guest to exercise the populated dashboard.
 my $data = {
 	'ready' => 1,
@@ -329,8 +338,8 @@ for my $source ( 'Download an OS', 'Download from a URL', 'Upload an image',
 like($images_html, qr/default.*40 GiB available/s, 'pool shows readable space');
 like($images_html, qr/Download Selected Images/,
      'button states the batch action');
-like($images_html, qr/hiddendiv_image_advanced/,
-     'advanced options are collapsed');
+is(section_state($images_html, 'image_advanced'), 'closed',
+   'advanced options are collapsed');
 like($images_html, qr/id=['"]div_images['"]/,
      'images inventory has its own tab');
 like($images_html, qr/id=['"]div_add['"]/, 'add images has its own tab');
@@ -1285,18 +1294,19 @@ my $vm_form = show_vm_form($vm_options, { name => '<unsafe>' },
 like($vm_form, qr/name="cpus"[^>]*>\s*<span\b[^>]*>out of 4<\/span>/,
      'creation shows the host CPU limit as a note beside the input');
 # The form opens on the details section and summarizes the template and plan.
-like($vm_form, qr/vm_details/, 'creation opens with the details section');
-like($vm_form,
-     qr/hiddendiv_vm_image.*hiddendiv_vm_resources.*hiddendiv_vm_access.*hiddendiv_vm_software.*hiddendiv_vm_network.*hiddendiv_vm_boot/s,
-     'optional sections appear in the expected order');
+is(section_state($vm_form, 'vm_details'), 'open',
+   'creation opens with the details section');
+is_deeply([ $vm_form =~ /<details\b[^>]*data-name=['"](vm_\w+)['"]/g ],
+	  [ qw(vm_details vm_image vm_resources vm_access vm_software vm_network vm_boot) ],
+	  'optional sections appear in the expected order');
 unlike($vm_form, qr/vm_advanced/, 'the form has no combined advanced section');
 # The accordions carry the cloud-init marker themselves, without a wrapper.
 foreach my $section (qw(vm_access vm_software)) {
 	like($vm_form,
-	     qr/<table\b[^>]*data-vm-cloud-init="1"[^>]*>(?:(?!<\/table>).)*?id=['"]hiddendiv_$section['"]/s,
+	     qr/<details\b(?=[^>]*data-name=['"]$section['"])[^>]*data-vm-cloud-init="1"/,
 	     "the $section accordion hides as a whole in installer mode");
 	}
-unlike($vm_form, qr/<div\b[^>]*data-vm-cloud-init="1"[^>]*>\s*<table/,
+unlike($vm_form, qr/<div\b[^>]*data-vm-cloud-init="1"[^>]*>\s*<details\b/,
        'no accordion is wrapped in a cloud-init div');
 # Show allocations and software without needing to expand their sections.
 like($vm_form, qr/Default Plan \(2 CPU, 2 GiB memory, 20 GiB disk\)/,
@@ -1310,7 +1320,7 @@ like($vm_form, qr/data-vm-chip="software"[^>]*>.*?No extra software/s,
      'the summary names the software choice');
 # Keep identity and credentials before the template and plan selectors.
 like($vm_form,
-     qr/name=['"]name['"].*name=['"]hostname_set['"].*name=['"]hostname['"].*name=['"]password['"].*ui_table_hr.*name=['"]template['"].*name=['"]plan['"]/s,
+     qr/name=['"]name['"].*name=['"]hostname_set['"].*name=['"]hostname['"].*name=['"]password['"].*<hr\b.*name=['"]template['"].*name=['"]plan['"]/s,
      'identity fields precede credentials, a divider and the preset selectors');
 # The hostname row stays hidden until the checkbox below the name reveals it.
 my $folded_hostname =
@@ -1386,22 +1396,19 @@ unlike($pro_toggle, qr/\schecked\b/,
        'Virtualmin templates leave the hostname checkbox unticked');
 like($pro_form, $folded_hostname,
      'Virtualmin templates leave the hostname row hidden');
-# section_state(name, state) matches a section's rendered shown or hidden class.
-my $section_state = sub { my ($name, $state) = @_;
-	qr/<div\b(?=[^>]*id=['"]hiddendiv_$name['"])(?=[^>]*opener_$state)[^>]*>/ };
 # Sections start open only through Module Configuration, regardless of presets.
-like($pro_form, $section_state->('vm_software', 'hidden'),
-     'Virtualmin templates leave the software section collapsed');
-like($pro_form, $section_state->('vm_network', 'hidden'),
-     'Virtualmin templates leave the network section collapsed');
-like(show_vm_form($vm_options, { address_mode => 'static' }, 'token'),
-     $section_state->('vm_network', 'hidden'),
-     'static addressing leaves the network section collapsed');
+is(section_state($pro_form, 'vm_software'), 'closed',
+   'Virtualmin templates leave the software section collapsed');
+is(section_state($pro_form, 'vm_network'), 'closed',
+   'Virtualmin templates leave the network section collapsed');
+my $static_form = show_vm_form($vm_options, { address_mode => 'static' }, 'token');
+is(section_state($static_form, 'vm_network'), 'closed',
+   'static addressing leaves the network section collapsed');
 {
 	local $config{'machine_create_sections'} = 'network';
-	like(show_vm_form($vm_options, { }, 'token'),
-	     $section_state->('vm_network', 'shown'),
-	     'Module Configuration opens a section from the start');
+	my $form = show_vm_form($vm_options, { }, 'token');
+	is(section_state($form, 'vm_network'), 'open',
+	   'Module Configuration opens a section from the start');
 	}
 like($pro_form,
      qr/<div\b(?=[^>]*data-vm-template-note="1")(?=[^>]*\bhidden\b)[^>]*>/,
@@ -1513,8 +1520,8 @@ unlike($vm_form, qr/name=['"]action['"]/,
 like($vm_form, qr/Create Virtual Machine/,
      'button creates the virtual machine');
 unlike($vm_form, qr/Review VM settings/, 'no extra review step is shown');
-like($vm_form, qr/id=['"]hiddendiv_vm_boot['"]/,
-     'boot settings have their own section');
+is(section_state($vm_form, 'vm_boot'), 'closed',
+   'boot settings have their own collapsed section');
 like($vm_form, qr/name=['"]firmware['"]/, 'firmware remains selectable');
 unlike($vm_form, qr/<unsafe>/,
        'entered values are escaped on validation errors');
@@ -1541,9 +1548,11 @@ like($sized_form, qr/name=['"]disk_gib['"][^>]*value=['"]12\.5['"]/,
      'MiB disk redisplays at its actual GiB size');
 # A source without images blocks creation, so its explanation sits in the
 # initially open details section, hidden while the chosen source has images.
+is(section_state($vm_form, 'vm_image'), 'closed',
+   'the image section starts collapsed');
 like($vm_form,
-     qr/<div\b(?=[^>]*data-vm-source-empty="1")(?=[^>]*\bhidden\b)[^>]*>.*hiddendiv_vm_image/s,
-     'the empty-source note starts hidden above the collapsed image section');
+     qr/<div\b(?=[^>]*data-vm-source-empty="1")(?=[^>]*\bhidden\b)[^>]*>.*<details\b[^>]*data-name=['"]vm_image['"]/s,
+     'the empty-source note starts hidden above the image section');
 my $iso_only = show_vm_form({ %$vm_options, images => [
 	grep { ($_->{'format'} ||
 		'') ne 'iso' } @{$vm_options->{'images'}} ] },

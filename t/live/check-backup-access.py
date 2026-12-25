@@ -18,6 +18,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from ui_controller import controller
+
 # Fixture accounts and guest inspection belong only on the Linux test host.
 if sys.platform != 'linux' or os.geteuid() != 0:
     raise SystemExit('Run on an authorized Linux test host as root')
@@ -66,7 +68,9 @@ class Fields(HTMLParser):
             self.options[self.select] = []
         # Ignore options outside a named selector.
         elif tag == 'option' and self.select:
-            self.options[self.select].append(attrs.get('value', ''))
+            self.options[self.select].append(
+                (attrs.get('value', ''), 'disabled' in attrs)
+            )
 
     # handle_endtag(self, tag) keeps nested destination selectors separate.
     def handle_endtag(self, tag):
@@ -105,11 +109,8 @@ def account(mode, grants, theme="authentic-theme"):
 
     # page(path, [fields], [headers]) returns bounded HTML or JSON responses.
     def page(path, fields=None, headers=None):
-        # JSON requests exercise the API's nested destination object.
         data = (
-            fields
-            if isinstance(fields, bytes)
-            else urllib.parse.urlencode(fields).encode()
+            urllib.parse.urlencode(fields).encode()
             if fields is not None
             else None
         )
@@ -134,6 +135,7 @@ def account(mode, grants, theme="authentic-theme"):
         {'Cookie': 'testing=1'},
     )
     page.cookies = jar
+    page.user = name
     return page
 
 
@@ -198,9 +200,13 @@ try:
     assert not (
         '--gpl' in sys.argv and pro or '--pro' in sys.argv and not pro
     ), 'Unexpected installed edition'
-    modes = ['local', 'ssh', 's3'] + (
-        ['gcs', 'azure', 'bb', 'dropbox', 'drive'] if pro else []
-    )
+    cloud = ['gcs', 'azure', 'bb', 'dropbox', 'drive']
+    modes = ['local', 'ssh', 's3'] + (cloud if pro else [])
+    # GPL can advertise cloud providers, but they must never be selectable.
+    config = Path('/etc/webmin/server-manager/config')
+    expected_modes = [(mode, False) for mode in modes]
+    if not pro and 'hide_pro_tips=1' not in config.read_text().splitlines():
+        expected_modes.extend((mode, True) for mode in cloud)
     help_topics = set()
     for endpoint in (
         'backup_form.cgi',
@@ -208,18 +214,17 @@ try:
         'backup_form.cgi?new=1',
     ):
         html = admin('/server-manager/' + endpoint)
-        assert (
-            Fields(html).options[
-                'src_mode' if endpoint == 'restore_form.cgi' else 'dest0_mode'
-            ]
-            == modes
+        fields = Fields(html)
+        selector = 'src_mode' if endpoint == 'restore_form.cgi' else 'dest0_mode'
+        assert fields.options[selector] == expected_modes, (
+            endpoint, fields.options[selector]
         )
         assert 'experimental' not in html.lower()
         assert (
             'Guest-agent preparation keeps' not in html
             and 'Full backups need extra space' not in html
         )
-        help_topics.update(Fields(html).help_topics)
+        help_topics.update(fields.help_topics)
     # Follow contextual links through the real help renderer,
     # including cross-links.
     checked = set()
@@ -236,25 +241,16 @@ try:
     assert len(checked) >= 18, 'Contextual help links missing from forms'
     print('PASS: ' + str(len(checked)) + ' contextual help pages')
     if not pro:
-        # Crafted API and schedule requests must fail before any
-        # cloud connection.
-        for mode in ('gcs', 'azure', 'bb', 'dropbox', 'drive'):
-            body = json.dumps(
-                {
-                    'action': 'backup_inspect',
-                    'token': backup.values['token'],
-                    'attempt': secrets.token_hex(16),
-                    'target': {'mode': mode},
-                    'filename': 'fixture.tar',
-                }
-            ).encode()
-            result = json.loads(
-                admin(
-                    '/server-manager/api.cgi',
-                    body,
-                    {'Content-Type': 'application/json'},
-                )
-            )
+        # Pro-only destinations must fail before any cloud connection.
+        for mode in cloud:
+            body = {
+                'action': 'backup_inspect',
+                'token': backup.values['token'],
+                'attempt': secrets.token_hex(16),
+                'target': {'mode': mode},
+                'filename': 'fixture.tar',
+            }
+            result = controller(admin.user, body)
             assert 'requires Cloudmin Pro' in result.get('error', ''), result
             html = admin(
                 '/server-manager/backup_sched.cgi',
@@ -273,21 +269,12 @@ try:
             (readonly, 'read-only'),
             (delegated, 'Access denied'),
         ):
-            result = json.loads(
-                page(
-                    '/server-manager/api.cgi',
-                    {'action': action, 'token': backup.values['token']},
-                )
+            result = controller(
+                page.user,
+                {'action': action, 'token': backup.values['token']},
             )
             assert reason in result.get('error', ''), result
-        result = json.loads(admin('/server-manager/api.cgi?action=' + action))
-        assert 'Use POST' in result.get('error', ''), result
-        result = json.loads(
-            admin(
-                '/server-manager/api.cgi',
-                {'action': action, 'token': 'invalid'},
-            )
-        )
+        result = controller(admin.user, {'action': action, 'token': 'invalid'})
         assert 'expired' in result.get('error', '').lower(), result
     for endpoint in ('backup_form.cgi', 'restore_form.cgi', 'backups.cgi'):
         assert 'Access denied' in delegated('/server-manager/' + endpoint)

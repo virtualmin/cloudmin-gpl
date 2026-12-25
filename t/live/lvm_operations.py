@@ -204,9 +204,8 @@ def check_operations(
                 {
                     'id': uuid,
                     'revision': current['revision'],
-                    'label': 'LVM lifecycle',
-                    'snapshot': point,
-                    'confirm': 1,
+                    **({'label': 'LVM lifecycle'} if action == 'create'
+                       else {'snapshot': point, 'yes': 1}),
                     **extra,
                 },
             )
@@ -228,9 +227,9 @@ def check_operations(
                 {
                     'id': domain.UUIDString(),
                     'revision': settings['revision'],
-                    'confirm': 1,
-                    'confirm_name': domain.name(),
-                    'disks': [
+                    'yes': 1,
+                    'confirm-name': domain.name(),
+                    'disk': [
                         disk['target']
                         for disk in settings['disks']
                         if disk.get('volume_info')
@@ -312,7 +311,7 @@ def check_operations(
                 for item in api('settings', {'id': uuid})['disks']
             }
             # Keep the added disk small while exercising allocation and growth.
-            change('add_disk', {'pool': fields['pool'], 'disk_gib': 0.125})
+            change('add_disk', {'pool': fields['pool'], 'disk': 0.125})
             added = next(
                 item
                 for item in api('settings', {'id': uuid})['disks']
@@ -320,7 +319,7 @@ def check_operations(
             )
             volume = added['volume_info']
             assert Path(volume['path']).is_block_device()
-            change('grow_disk', {'target': added['target'], 'disk_gib': 0.25})
+            change('grow_disk', {'target': added['target'], 'disk': 0.25})
             grown = next(
                 item
                 for item in api('settings', {'id': uuid})['disks']
@@ -348,7 +347,7 @@ def check_operations(
                         'id': uuid,
                         'revision': current['revision'],
                         'target': added['target'],
-                        'disk_gib': 0.5,
+                        'disk': 0.5,
                     }
                 ),
                 text=True,
@@ -384,7 +383,7 @@ def check_operations(
             while guest.isActive():
                 assert time.monotonic() < deadline, 'Fixture did not shut down'
                 time.sleep(1)
-            change('delete_disk', {'target': added['target'], 'confirm': 1})
+            change('delete_disk', {'target': added['target'], 'yes': 1})
             assert not Path(volume['path']).exists()
             guest.create()
             command(guest, 'true')
@@ -425,17 +424,17 @@ def check_operations(
                         {
                             'id': uuid,
                             'revision': choices['revision'],
-                            'name': name,
+                            'new-name': name,
                             'hostname': name + '.example.test',
                             'username': fields['username'],
-                            'ssh_keys': Path(str(key) + '.pub').read_text(),
-                            'auth_type': 'keys',
+                            'ssh-key': Path(str(key) + '.pub').read_text(),
+                            'auth-type': 'keys',
                             'pool': pool,
                             'network': fields['network'],
-                            'nvram_mode': 'fresh',
+                            'nvram-mode': 'fresh',
                             'start': 0,
                             'autostart': 0,
-                            'host_ssh_key': 0,
+                            'host-ssh-key': 0,
                         },
                     )
                 )
@@ -474,7 +473,7 @@ def check_operations(
                         'id': saved_uuid,
                         'shutdown': 1,
                         'compression': 1,
-                        'target': {'mode': 'local', 'path': str(archives)},
+                        'dest-mode': 'local', 'dest-path': str(archives),
                     },
                 )
             )
@@ -488,7 +487,7 @@ def check_operations(
                     {
                         'inspection': inspected['id'],
                         'pool': fields['pool'],
-                        'confirm': 1,
+                        'yes': 1,
                     },
                 )
             )
@@ -533,11 +532,11 @@ def check_operations(
                     {
                         'id': uuid,
                         'revision': choices['revision'],
-                        'name': fields['name']
+                        'image-name': fields['name']
                         + '-copy-'
                         + secrets.token_hex(3),
                         'pool': file_pool['id'],
-                        'clean_credentials': 1,
+                        'clean-credentials': 1,
                     },
                 )
             )

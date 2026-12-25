@@ -45,6 +45,40 @@ my $input = { name => 'My server', image => 'a' x 32, pool => 'pool',
 	      autostart => 1 };
 my $service = Cloudmin::VMs->new();
 
+# A template omits each destination left on Automatic.
+{
+	my %auto = ( %$input, template => 'b' x 32 );
+	delete @auto{qw(pool network)};
+	my $pool = { id => 'other', name => 'data', available => 40 * 1024**3 };
+	my $bridge = { key => 'bridge:br0', name => 'br0', type => 'bridge',
+		       source => 'br0' };
+	my %host = ( %$options, pools => [ $pool, @{$options->{'pools'}} ],
+		     networks => [ $bridge, @{$options->{'networks'}} ] );
+	my $request = $service->prepare(\%auto, \%host);
+	is_deeply([ @$request{qw(pool network)} ], [ 'pool', 'network:nat' ],
+		  'Automatic prefers both resources named default');
+	$request = $service->prepare({ %auto, pool => 'other' }, \%host);
+	is_deeply([ @$request{qw(pool network)} ], [ 'other', 'network:nat' ],
+		  'an automatic network keeps the configured pool');
+	$request = $service->prepare({ %auto, network => 'bridge:br0' }, \%host);
+	is_deeply([ @$request{qw(pool network)} ], [ 'pool', 'bridge:br0' ],
+		  'an automatic pool keeps the configured network');
+	foreach my $field (qw(pool network)) {
+		eval { $service->prepare({ %auto, $field => 'gone' }, \%host) };
+		like($@, qr/Select an active/, "an unavailable $field is never replaced");
+		}
+	$host{'pools'} = [ $pool, { %$pool, id => 'second', name => 'extra' } ];
+	$host{'networks'} = [ $bridge, { %$bridge, key => 'bridge:br1',
+					 name => 'br1', source => 'br1' } ];
+	$request = $service->prepare(\%auto, \%host);
+	is_deeply([ @$request{qw(pool network)} ], [ 'other', 'bridge:br0' ],
+		  'Automatic falls back to the first available pool and attachment');
+	foreach my $field (qw(pools networks)) {
+		eval { $service->prepare(\%auto, { %host, $field => [ ] }) };
+		like($@, qr/Select an active/, "creation fails with no active $field");
+		}
+}
+
 # Host policy rejects explicit installer requests from any caller.
 {
 	my $plain = Cloudmin::VMs->new(virtualmin_enabled => 0);

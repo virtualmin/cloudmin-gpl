@@ -11,7 +11,7 @@ require(
 require(
 	Cwd::abs_path(File::Basename::dirname(__FILE__).
 		      '/cloudmin-access-lib.pl'));
-our ($module_root_directory, $module_var_directory, $remote_user);
+our ($module_root_directory, $module_var_directory);
 require "$module_root_directory/lib/Cloudmin/Networks.pm";
 require "$module_root_directory/lib/Cloudmin/HostNetwork.pm";
 
@@ -43,8 +43,8 @@ return Cloudmin::Networks->new(adapter => $adapter,
 			       jobs => get_vm_jobs());
 }
 
-# change_network(action, input) Requires host administrator access and a valid
-# token before network changes.
+# change_network(action, input) Requires the manage permission, or recover to
+# confirm, roll back or restore rules, and the caller's token.
 sub change_network
 {
 my ($action, $in) = @_;
@@ -55,7 +55,8 @@ die "Networking changes are disabled in read-only mode\n"
 require_access($action =~ /\A(?:confirm|rollback|restore_rules)\z/
 	? 'recover'
 	: 'manage');
-get_image_jobs()->check_token($remote_user, $in->{'token'});
+my $owner = api_job_owner();
+get_image_jobs()->check_token($owner, $in->{'token'});
 local $main::error_must_die = 1;
 my $service = get_network_service(1);
 my $host = $service->{'host'};
@@ -93,7 +94,7 @@ elsif ($action eq 'bridge' || $action eq 'bridge_remove') {
 		my $id =
 			$host->begin($in->{'name'}, $plan->{'source'},
 				     $in->{'revision'},
-				     $remote_user, $remove ? 'remove' : undef);
+				     $owner, $remove ? 'remove' : undef);
 		webmin_log($action, 'network', $id,
 			   { name => $in->{'name'},
 			     source => $plan->{'source'} });
@@ -102,7 +103,7 @@ elsif ($action eq 'bridge' || $action eq 'bridge_remove') {
 	}
 # Only the originating user can confirm the reviewed bridge transaction.
 elsif ($action eq 'confirm') {
-	$name = $host->confirm($in->{'id'}, $remote_user);
+	$name = $host->confirm($in->{'id'}, $owner);
 	}
 # Explicit recovery may outlive the account that began the change.
 elsif ($action eq 'rollback') {
@@ -113,7 +114,7 @@ elsif ($action eq 'rollback') {
 	# whose original Webmin account no longer exists.
 	# Confirmation stays private.
 	die "This bridge change belongs to another user\n"
-		if ($p->{'owner'} ne $remote_user &&
+		if ($p->{'owner'} ne $owner &&
 		    $p->{'state'} ne 'rollback_failed' &&
 		    time() < $p->{'deadline'});
 	# Recovery runs outside the HTTP process because it may
@@ -158,7 +159,7 @@ if ($action eq 'bridge_remove_review') {
 	die "Networking changes are disabled in read-only mode\n"
 		if (is_readonly_mode());
 	require_access('manage');
-	get_image_jobs()->check_token($remote_user, $in->{'token'});
+	get_image_jobs()->check_token(api_job_owner(), $in->{'token'});
 	$service->assert_idle();
 	my $plan = $service->prepare_bridge_removal($in->{'name'});
 	# The plan also contains private snapshots that must stay on the host.

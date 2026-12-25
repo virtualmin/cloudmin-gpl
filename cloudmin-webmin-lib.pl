@@ -4,7 +4,7 @@ use warnings;
 no warnings 'once';
 use Digest::SHA qw(sha256_hex);
 use MIME::Base64 ();
-our ($module_root_directory, $module_config_directory, $remote_user, %text);
+our ($module_root_directory, $module_config_directory, $remote_user, %in, %text);
 
 # can_vm_webmin(uuid) checks access to the Webmin tab for the host's root login.
 # Registered entries also need the per-server check when resolving their URLs.
@@ -323,7 +323,7 @@ sub show_vm_webmin_options
 {
 my ($vm, $url, $register, $change) = @_;
 my $html = $register ? ui_note($text{'webmin_unregistered'}) : '';
-my $navigation = $main::in{'xnavigation'} ? '&xnavigation=1' : '';
+my $navigation = $in{'xnavigation'} ? '&xnavigation=1' : '';
 # Keep ID and tab in the action URL only; duplicate hidden fields break parsing.
 $html .= ui_form_start('remote_access.cgi?id='.urlize($vm->{'uuid'}).
 		       '&tab=webmin'.$navigation, 'post').

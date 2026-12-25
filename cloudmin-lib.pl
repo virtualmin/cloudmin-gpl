@@ -11,11 +11,13 @@ no warnings 'once';
 use Digest::SHA qw(sha256_hex);
 use WebminCore qw(convert_to_json);
 use MIME::Base64 ();
-our (%config, %text, $module_root_directory, $module_var_directory,
+our ($api_account, $api_scope, $cloudmin_last_error, %config, %text,
+     $module_config_directory, $module_root_directory, $module_var_directory,
      $remote_user);
 require "$module_root_directory/lib/Cloudmin/Jobs.pm";
 require "$module_root_directory/lib/Cloudmin/VMs.pm";
 require "$module_root_directory/lib/Cloudmin/VMManage.pm";
+require "$module_root_directory/api-access-lib.pl";
 require "$module_root_directory/cloudmin-presets-lib.pl";
 require "$module_root_directory/cloudmin-webmin-lib.pl";
 require "$module_root_directory/cloudmin-ssh-lib.pl";
@@ -134,6 +136,15 @@ return Cloudmin::VMs->new(jobs => get_vm_jobs(),
 sub call_vm_api
 {
 my ($version, $action, $input) = @_;
+# A dedicated account is checked against its own grants before any handler.
+local $api_scope = $api_account
+	? Cloudmin::Access->new({ %$api_account, admin => 0, terminal => 0,
+				  console => 0 }, is_readonly_mode())
+	: undef;
+my $grant = $api_account ? check_api_action($action, $input) : undef;
+my $owner = api_job_owner();
+# Host administrators can also inspect and recover other users' jobs.
+my $job_owner = $api_account ? $owner : undef;
 # Remove plaintext from the caller's form hash before any logging or rendering.
 my $password = delete($input->{'password'});
 # Do not retain a password confirmation supplied by an API client either.
@@ -141,14 +152,47 @@ delete($input->{'password_again'});
 # License credentials are per submission and never echoed by review or forms.
 my $serial = delete($input->{'virtualmin_serial'});
 my $license = delete($input->{'virtualmin_key'});
-# Reject unsupported API semantics before opening any job store.
+# Reject unsupported API versions before running any handler.
 die "Unsupported API version\n" if ($version ne '1');
+if ($api_account && $action eq 'options') {
+	# A VM-specific request returns its deletion preview.
+	return { delete => api_delete_options($input->{'id'}) }
+		if exists $input->{'id'};
+	my %options = (
+		actions => [ split(' ', $api_account->{'api_actions'}) ] );
+	foreach my $kind (qw(template plan)) {
+		my @allowed = api_preset_ids($kind);
+		$options{$kind.'s'} = \@allowed;
+		my $default = $api_account->{'api_'.$kind};
+		$options{$kind} = $default if defined($default) &&
+			grep { $_ eq $default } @allowed;
+		}
+	if (($api_account->{'api_all_vms'} // '') eq '1') {
+		my @fields = grep { api_has($api_account->{'api_actions'}, $_) }
+			qw(capabilities images pools networks);
+		if (@fields) {
+			my $inventory = get_vm_service()->options();
+			@options{@fields} = @$inventory{@fields};
+			if (exists $options{'images'}) {
+				# Import records can contain private download
+				# URLs.
+				foreach my $field (qw(images catalogue_images)) {
+					$options{$field} = [ map {
+						my $image = $_;
+						+{ map { $_ => $image->{$_} }
+						   qw(id name format architecture) }
+						} @{$inventory->{$field}} ];
+					}
+				}
+			}
+		}
+	return \%options;
+	}
 # Keep license status and repair reachable while ordinary changes are blocked.
 return call_license_api($action, $input)
 	if (
 		$action =~ /\A(?:license|check_license|change_license|deregister_license)\z/);
-# Machine summaries are also available to delegated viewers. Filter before
-# reading details; the remaining host APIs retain their administrator check.
+# Machine summaries are filtered before reading guest details.
 return get_api_machines($input) if ($action eq 'machines');
 # Historical reads apply host or assigned-VM scope before opening the database.
 if ($action eq 'statistics' || $action eq 'statistics_export') {
@@ -158,7 +202,7 @@ if ($action eq 'statistics' || $action eq 'statistics_export') {
 # Notification dispatch checks read scope and mutation grants before storage.
 if ($action =~ /\A(?:notifications|notification_config|mute_notifications|unmute_notifications|set_notification_target_enabled|set_notification_rule_enabled|retry_notification|save_notification_target|save_notification_rule|delete_notification_target|delete_notification_rule|test_notification_target)\z/) {
 	require "$module_root_directory/cloudmin-notifications-lib.pl";
-	return call_notification_api($action, $input);
+	return call_notification_api($action, $input, $owner);
 	}
 # Delegate only the listed power actions; a token never substitutes for a grant.
 my $power =
@@ -176,9 +220,24 @@ if ($power || $action eq 'reset_password') {
 elsif ($action eq 'options' && !can_access('host')) {
 	return { permissions => access_policy()->{'grants'} };
 	}
-# Settings, jobs and all other actions remain host-administrator operations.
-else {
+# Ordinary Webmin users still need their host grant for the remaining actions.
+elsif (!$api_account) {
 	require_access('host');
+	}
+# The account handler checks which logins a delegate may change.
+if ($action =~ /\A(?:api_accounts|create_api_account|modify_api_account|delete_api_account)\z/) {
+	my ($operation) = split(/_/, $action);
+	require "$module_root_directory/api-access-admin-lib.pl";
+	if ($action eq 'api_accounts') {
+		my $accounts = list_api_accounts();
+		# The Webmin editor uses bytes. CLI and JSON output need characters.
+		foreach my $account (@$accounts) {
+			utf8::decode($account->{'desc'}) unless utf8::is_utf8($account->{'desc'});
+			}
+		return $accounts;
+		}
+	get_image_jobs()->check_token($owner, $input->{'token'});
+	return save_api_account($operation, { %$input, password => $password });
 	}
 # Host networking uses its own journal and must remain
 # recoverable while pending.
@@ -196,7 +255,8 @@ if (
 # SSH key management has its own Pro gate and token checks.
 if (
 	$action =~ /\A(?:ssh_keys|save_ssh_key|delete_ssh_key|download_ssh_key|guest_ssh_keys|add_guest_ssh_key|remove_guest_ssh_key)\z/) {
-	return call_ssh_key_api($action, $input);
+	return call_ssh_key_api($action, $input,
+		$grant && $grant->{'scope'} eq 'vm');
 	}
 my $service = get_vm_service();
 my $jobs = $service->{'jobs'};
@@ -205,14 +265,18 @@ if ($action eq 'backups') {
 	require "$module_root_directory/cloudmin-backups-lib.pl";
 	return get_backup_service()->inventory();
 	}
-if ($action eq 'image_options') {
-	# Resolve capture choices through the same Pro gate as submission.
-	return get_vm_image_service()->choices($input->{'id'});
-	}
-if ($action eq 'clone_options') {
-	# Source choices expose no secure domain XML or
-	# provisioning credentials.
-	my $choices = get_clone_service()->choices($input->{'id'});
+if ($action eq 'clone_options' || $action eq 'image_options') {
+	my $source = $action eq 'image_options'
+		? get_vm_image_service()
+		: get_clone_service();
+	my $choices = $source->choices($input->{'id'});
+	# API accounts get the source revision but not host inventory, which
+	# needs its own grants.
+	if ($api_account) {
+		delete $choices->{'options'};
+		return $choices;
+		}
+	return $choices if $action eq 'image_options';
 	$choices->{'presets'} =
 		{ map { $_ => get_presets()->list($_) } qw(template plan) };
 	return $choices;
@@ -223,7 +287,14 @@ if ($action eq 'snapshots') {
 	}
 if ($action eq 'settings') {
 	# The editor receives saved settings, never the private libvirt XML.
-	return get_vm_manager()->settings($input->{'id'});
+	my $settings = get_vm_manager()->settings($input->{'id'});
+	# The full record also lists other host disks and networks for the
+	# editor. API accounts get only this VM's settings.
+	return $settings unless $api_account;
+	return { map { $_ => $settings->{$_} } qw(id uuid name revision
+		active state cpus cpu_limit memory_mib memory_limit_mib
+		description history_revision disks interfaces bootmenu running
+		pending resource_locks live_limits) };
 	}
 if ($action eq 'options') {
 	# Reading form choices does not require a signed token.
@@ -231,25 +302,27 @@ if ($action eq 'options') {
 		map { $_ => get_presets()->list($_) } qw(template plan) } };
 	}
 if ($action eq 'status') {
-	# Host administrators can inspect jobs started by other administrators.
-	my $job = $jobs->get($input->{'job'}) ||
+	my $job = $jobs->get($input->{'job'}, $job_owner) ||
 		  die "Job not found\n";
 	return get_public_vm_job($job);
 	}
 if ($action eq 'list') {
-	# Include every owner's jobs, exposing only public progress fields.
+	# Include unfinished jobs older than the recent history limit.
 	my %seen;
 	return [ map { get_public_vm_job($_) } grep { !$seen{$_->{'id'}}++ }
-		 @{$jobs->list_pending()}, @{$jobs->list()} ];
+		 @{$jobs->list_pending($job_owner)}, @{$jobs->list($job_owner)} ];
 	}
 # Every remaining action may change guest state or retain credentials.
 die "Virtual machine changes are disabled in read-only mode\n"
 	if (is_readonly_mode());
-# These actions complete or clean up accepted work. All other new host writes
-# use the same permission gate as the browser, including direct raw API calls.
-require_access('manage') if (!$power && $action ne 'reset_password' &&
-			     $action !~ /\A(?:cancel|cancel_cleanup|recover|discard)\z/);
-$service->{'images'}->check_token($remote_user, $input->{'token'});
+# Power and password changes were checked above. Existing jobs can still be
+# cancelled or recovered. For new work, API accounts have already passed the
+# action check, so only the license check remains here.
+if (!$power && $action ne 'reset_password' &&
+    $action !~ /\A(?:cancel|cancel_cleanup|recover|discard)\z/) {
+	$api_account ? require_cloudmin_license() : require_access('manage');
+	}
+$service->{'images'}->check_token($owner, $input->{'token'});
 # Keep a reviewed bridge conversion isolated from newly submitted VM changes.
 if (-f "$module_var_directory/networking/bridge.json") {
 	require "$module_root_directory/cloudmin-network-lib.pl";
@@ -259,7 +332,7 @@ if (-f "$module_var_directory/networking/bridge.json") {
 # Backup operations validate and reserve their inputs before starting workers.
 if ($action =~ /\A(?:backup|backup_inspect|restore)\z/) {
 	require "$module_root_directory/cloudmin-backups-lib.pl";
-	return submit_backup_operation($action, $input);
+	return submit_backup_operation($action, $input, $job_owner);
 	}
 # Password changes finish in this request, without a recoverable job.
 if ($action eq 'reset_password') {
@@ -302,7 +375,7 @@ if ($action =~ /\A(?:snapshot_create|snapshot_restore|snapshot_delete|power_cycl
 	my $fingerprint = sha256_hex(convert_to_json(\%fields,
 						     0, 1, 1));
 	my $job = $jobs->lock('create-host', sub {
-		my $existing = $jobs->get($id, $remote_user);
+		my $existing = $jobs->get($id, $owner);
 		# Reconnecting to an attempt requires identical settings.
 		if ($existing) {
 			die "This form has already submitted different settings; reload the page\n"
@@ -315,13 +388,37 @@ if ($action =~ /\A(?:snapshot_create|snapshot_restore|snapshot_delete|power_cycl
 			: get_vm_manager();
 		$jobs->assert_guest_available($input->{'id'} ||
 					      '');
+		# The delete grant applies only to VMs created by this account.
+		my $creation;
+		if ($api_account && $action eq 'delete') {
+			my $uuid = $input->{'id'} // '';
+			die "Virtual machine deletion is not allowed\n"
+				unless $uuid =~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i &&
+				       api_creation_id($uuid);
+			my $vm = get_libvirt()->get_domain($uuid, 1);
+			$creation = $vm && api_creation_job(
+				$vm->{'uuid'}, $vm->{'cloudmin'}->{'job'});
+			die "Virtual machine deletion is not allowed\n"
+				unless $creation;
+			}
 		# Validate the requested change before reserving the guest.
 		my $request = $manager->prepare($action, $input,
 						$id);
 		$jobs->assert_guest_available(
 			$request->{'uuid'});
+		if ($creation) {
+			# The VM must still come from this creation job, and only
+			# disks that job created can be removed.
+			my %owned = map { $_->{'key'} => 1 }
+				    api_created_volumes($creation);
+			die "Cannot remove storage added after creation\n"
+				if $request->{'creation_job'} ne
+				   $creation->{'id'} ||
+				   grep { !$owned{$_->{'key'}} }
+					@{$request->{'volumes'}};
+			}
 		$request->{'fingerprint'} = $fingerprint;
-		return $jobs->submit($id, $remote_user,
+		return $jobs->submit($id, $owner,
 				     'guest:'.$request->{'uuid'}, $request);
 		});
 	$jobs->spawn($id, sub { run_vm_job($_[0]); })
@@ -415,15 +512,13 @@ if (
 	}
 if ($action eq 'review') {
 	# API clients may validate settings without submitting a creation job.
-	# API requests use presets only when explicitly selected.
-	$input = get_presets()->resolve($input)
-		if ($input->{'template'} || $input->{'plan'});
-	# Add selected and automatic library keys before validating the request.
-	$input = resolve_saved_ssh_keys($input);
+	$input = resolve_creation_input($input);
 	my $hash = get_vm_password_hash($jobs, $input, $password);
 	my $review = $service->prepare($input, undef, $hash);
 	# The browser receives only a status flag, never the retained hash.
 	$review->{'password_set'} = delete($review->{'password_hash'}) ? 1 : 0;
+	return { map { $_ => $review->{$_} } qw(name cpus memory_mib disk_gib
+		start autostart password_set) } if $api_account;
 	return $review;
 	}
 if ($action eq 'capture_image') {
@@ -439,7 +534,7 @@ if ($action eq 'capture_image') {
 	delete(@fields{qw(token attempt action version)});
 	my $fingerprint = sha256_hex(convert_to_json(\%fields, 0, 1, 1));
 	my $job = $jobs->lock('create-host', sub {
-		my $existing = $jobs->get($id, $remote_user);
+		my $existing = $jobs->get($id, $owner);
 		if ($existing) {
 			# Reusing an attempt is safe only when its
 			# submitted settings match.
@@ -453,7 +548,7 @@ if ($action eq 'capture_image') {
 		$jobs->assert_guest_available($input->{'id'} || '');
 		my $request = $capture->prepare($input, $id);
 		$request->{'fingerprint'} = $fingerprint;
-		return $jobs->submit($id, $remote_user,
+		return $jobs->submit($id, $owner,
 				     'guest:'.$request->{'source_uuid'},
 				     $request);
 		});
@@ -475,7 +570,7 @@ if ($action eq 'clone') {
 	delete(@fields{qw(token attempt action version)});
 	my $fingerprint = sha256_hex(convert_to_json(\%fields, 0, 1, 1));
 	my $job = $jobs->lock('create-host', sub {
-		my $existing = $jobs->get($id, $remote_user);
+		my $existing = $jobs->get($id, $owner);
 		# Return the accepted clone job without
 		# admitting duplicate work.
 		if ($existing) {
@@ -484,6 +579,7 @@ if ($action eq 'clone') {
 					$existing->{'request'}->{'fingerprint'} ne $fingerprint);
 			return $existing;
 			}
+		check_api_presets('clone', $input) if $api_account;
 		$jobs->assert_guest_available($input->{'id'} || '');
 		my $resolved = get_presets()->resolve($input, 'clone');
 		$resolved->{'auth_type'} ||= 'password';
@@ -507,7 +603,7 @@ if ($action eq 'clone') {
 		# retained form credential.
 		$request->{'fingerprint'} = $fingerprint;
 		my $created =
-			$jobs->submit($id, $remote_user, 'vm:'.
+			$jobs->submit($id, $owner, 'vm:'.
 				      $request->{'name'},
 				      $request);
 		my $draft =
@@ -515,7 +611,7 @@ if ($action eq 'clone') {
 				sha256_hex('vm-create:'.
 					   Cloudmin::Attempts::key(@$input{qw(token attempt)})),
 				0, 32);
-		$jobs->delete_credential($draft, $remote_user);
+		$jobs->delete_credential($draft, $owner);
 		return $created;
 		});
 	$jobs->spawn($id, sub { run_vm_job($_[0]); })
@@ -529,56 +625,12 @@ if ($action eq 'create') {
 			sha256_hex('vm-create:'.
 				   Cloudmin::Attempts::key(
 					   @$input{qw(token attempt)})), 0, 32);
-	my $job = $jobs->get($id, $remote_user);
-	if ($job) {
-		# Reattach a preset request using its saved values, even after
-		# an edit or deletion of the preset. Explicitly changed
-		# selections still fail.
-		foreach my $kind (qw(template plan)) {
-			die "This form has already created a virtual machine. Reload the page\n"
-				if (($input->{$kind} ||
-				     '') ne ($job->{'request'}->{$kind} || ''));
-			}
-		# Reconnecting keeps the original name, image and installation
-		# source. A clean failure can be retried with a new attempt.
-		my %identity;
-		foreach my $field (qw(name image install_source)) {
-			# Match the text normalization used when the
-			# request was prepared.
-			my $value = defined($input->{$field}) &&
-				    !ref($input->{$field})
-					    ? $input->{$field}
-					    : !exists($input->{$field}) &&
-				    $input->{'template'} && $field ne 'name'
-					    ? $job->{'request'}->{$field}
-					    : '';
-			$value =~ s/^\s+|\s+$//g;
-			$identity{$field} = $value;
-			}
-		# Older clients and jobs predate the source selector
-		# and use cloud images.
-		$identity{'install_source'} ||= 'cloud';
-		die "This form has already created ".
-			$job->{'request'}->{'name'}.
-			". Reload the page to create another virtual machine\n"
-			if ($identity{'name'} ne $job->{'request'}->{'name'} ||
-			    $identity{'image'} ne
-			    $job->{'request'}->{'image'} ||
-			    $identity{'install_source'} ne (
-				    $job->{'request'}->{'install_source'} ||
-				    'cloud'));
-		}
-	else {
-		# Check current inventory before reserving a name or
-		# allocating resources.
-		$job = $jobs->lock('create-host', sub {
-			# Save resolved defaults and
-			# credentials with this attempt.
-			$input = get_presets()->resolve($input)
-				if ($input->{'template'} || $input->{'plan'});
-			# Add selected and automatic library keys before
-			# validating the request.
-			$input = resolve_saved_ssh_keys($input);
+	# A concurrent submission may save the job and consume its password
+	# draft while this request waits for the host lock.
+	my $job = $jobs->lock('create-host', sub {
+		my $existing = $jobs->get($id, $owner);
+		if (!$existing) {
+			$input = resolve_creation_input($input);
 			my $hash =
 				get_vm_password_hash($jobs, $input, $password);
 			my $request = $service->prepare($input, undef, $hash);
@@ -628,13 +680,50 @@ if ($action eq 'create') {
 					: 0;
 			$request->{'console_password'} =
 				substr(Cloudmin::Images::generate_id(), 0, 8);
-			my $created = $jobs->submit($id, $remote_user,
+			my $created = $jobs->submit($id, $owner,
 						    'vm:'.$request->{'name'},
 						    $request);
-			$jobs->delete_credential($id, $remote_user);
+			$jobs->delete_credential($id, $owner);
 			return $created;
-			});
-		}
+			}
+		# Reattach a preset request using its saved values, even after
+		# an edit or deletion of the preset. Explicitly changed
+		# selections still fail.
+		foreach my $kind (qw(template plan)) {
+			$input->{$kind} //= $existing->{'request'}->{$kind} if $api_account;
+			die "This form has already created a virtual machine. Reload the page\n"
+				if (($input->{$kind} ||
+				     '') ne ($existing->{'request'}->{$kind} || ''));
+			}
+		# Reconnecting keeps the original name, image and installation
+		# source. A clean failure can be retried with a new attempt.
+		my %identity;
+		foreach my $field (qw(name image install_source)) {
+			# Match the text normalization used when the
+			# request was prepared.
+			my $value = defined($input->{$field}) &&
+				    !ref($input->{$field})
+					    ? $input->{$field}
+					    : !exists($input->{$field}) &&
+				    $input->{'template'} && $field ne 'name'
+					    ? $existing->{'request'}->{$field}
+					    : '';
+			$value =~ s/^\s+|\s+$//g;
+			$identity{$field} = $value;
+			}
+		# An omitted installation source defaults to a cloud image.
+		$identity{'install_source'} ||= 'cloud';
+		die "This form has already created ".
+			$existing->{'request'}->{'name'}.
+			". Reload the page to create another virtual machine\n"
+			if ($identity{'name'} ne $existing->{'request'}->{'name'} ||
+			    $identity{'image'} ne
+			    $existing->{'request'}->{'image'} ||
+			    $identity{'install_source'} ne (
+				    $existing->{'request'}->{'install_source'} ||
+				    'cloud'));
+		return $existing;
+		});
 	# Reattach unfinished work without rerunning a finished job.
 	$jobs->spawn($id, sub { get_vm_service()->run($_[0]); })
 		if ($job->{'state'} !~ /\A(?:complete|failed|cancelled)\z/);
@@ -642,7 +731,8 @@ if ($action eq 'create') {
 	}
 if ($action eq 'discard') {
 	# Host administrators may release a proven partial edit by any owner.
-	my $job = $jobs->get($input->{'job'}) || die "Job not found\n";
+	my $job = $jobs->get($input->{'job'}, $job_owner)
+		|| die "Job not found\n";
 	get_vm_manager()->discard_change($job->{'id'});
 	return get_public_vm_job($jobs->get($job->{'id'}));
 	}
@@ -651,7 +741,7 @@ if ($action eq 'cancel_cleanup') {
 	die "Confirm cancellation and cleanup\n"
 		if (($input->{'confirm'} || '') ne '1');
 	my $job = $jobs->lock('create-host', sub {
-		my $current = $jobs->get($input->{'job'}) ||
+		my $current = $jobs->get($input->{'job'}, $job_owner) ||
 			      die "Job not found\n";
 		# Completed creations and unrelated operations are
 		# not rollback targets.
@@ -702,7 +792,7 @@ if ($action eq 'cancel_cleanup') {
 	}
 if ($action eq 'cancel' || $action eq 'recover') {
 	# Host administrators can finish other owners' jobs that block changes.
-	my $job = $jobs->get($input->{'job'}) ||
+	my $job = $jobs->get($input->{'job'}, $job_owner) ||
 		  die "Job not found\n";
 	if ($action eq 'cancel') {
 		# Started hardware changes need recovery; copy jobs can
@@ -751,24 +841,30 @@ if ($action eq 'cancel' || $action eq 'recover') {
 die "Unknown virtual machine API action\n";
 }
 
-# get_api_machines(input) summarizes guests the caller may view. input is a
-# request hash; its optional id is an exact UUID or guest name.
+# get_api_machines(input) filters visible guests. One UUID or name selects a
+# single record. Lists of selectors and combined filters return an array.
 sub get_api_machines
 {
 my ($input) = @_;
-my $id = $input->{'id'};
-# Validate the selector's type and length before loading inventory.
-die "Invalid virtual machine selector\n" if (defined($id) &&
-					     (ref($id) || !length($id) || length($id) > 255));
-# Report inventory errors and check permissions before reading guest details.
+# Filter visible guests before looking up addresses and creation records.
 my @servers = list_managed_servers_sorted();
-die "$main::cloudmin_last_error\n" if ($main::cloudmin_last_error);
+die "$cloudmin_last_error\n" if ($cloudmin_last_error);
 @servers = grep { can_access('view', $_->{'uuid'}) } @servers;
-if (defined($id)) {
-	# Never reveal whether an inaccessible guest exists.
-	@servers = grep { $_->{'uuid'} eq $id || $_->{'name'} eq $id } @servers;
-	die "Virtual machine not found\n" if (!@servers);
-	die "Ambiguous virtual machine name; use its UUID\n" if (@servers != 1);
+my @filters = grep { exists $input->{$_} } qw(id name state template plan);
+my $exact = @filters == 1 && $filters[0] =~ /^(id|name)$/ && !ref($input->{$filters[0]});
+foreach my $key (qw(id name)) {
+	next unless exists $input->{$key};
+	my $value = $input->{$key};
+	my @values = ref($value) eq 'ARRAY' ? @$value : ($value);
+	die "Invalid virtual machine selector\n" if !@values ||
+		grep { ref || !defined || !length || length > 255 } @values;
+	my %wanted = map { $_ => 1 } @values;
+	my $field = $key eq 'id' ? 'uuid' : 'name';
+	@servers = grep { $wanted{$_->{$field}} } @servers;
+	}
+if ($exact) {
+	die "Virtual machine not found\n" unless @servers;
+	die "Ambiguous virtual machine name; use its UUID\n" if @servers != 1;
 	}
 # Skip resource and address lookups when no guests are visible.
 return [ ] if (!@servers);
@@ -778,7 +874,7 @@ my $latest = statistics_latest();
 my $jobs = get_vm_jobs();
 my @result;
 # Build an explicit public record instead of exposing libvirt or job internals.
-foreach my $server (@servers) {
+GUEST: foreach my $server (@servers) {
 	my $uuid = $server->{'uuid'};
 	my $sample = $latest->{'vms'}->{$uuid}->{'resources'} || { };
 	# Load creation metadata only from a valid job ID.
@@ -800,30 +896,33 @@ foreach my $server (@servers) {
 		    disk_gib => defined($sample->{'disk_capacity_bytes'})
 			    ? $sample->{'disk_capacity_bytes'} / 1024**3
 			    : undef,
-		    addresses => [ get_server_addresses($server) ],
 		    autostart => $server->{'autostart'} ? \1 : \0 );
+	next if exists($input->{'state'}) && $input->{'state'} ne $row{'state'};
 	# Read the creation time only from a matching job.
 	$row{'created'} = 0 + $job->{'created'} if ($job && $job->{'created'});
 	# Expose attached preset names without disclosing their settings.
 	my $presets =
 		Cloudmin::Presets->new(
-			directory => $main::module_config_directory,
+			directory => $module_config_directory,
 			# access(writing) checks this guest's view
 			# grant for preset reads.
 			access => sub { require_access('view', $uuid) });
-	# Omit preset names that can no longer be resolved.
+	# Omit preset names that can no longer be resolved. A template or plan
+	# filter matches the preset ID or name.
 	foreach my $kind (qw(template plan)) {
 		my $key = $meta->{$kind} || ($job
 			? $job->{'request'}->{$kind}
 			: '');
-		next if (!$key);
-		my $preset = eval { $presets->get($kind, $key) };
-		$row{$kind} = $preset->{'name'} if ($preset);
+		my $preset = $key && eval { $presets->get($kind, $key) };
+		$row{$kind} = $preset->{'name'} if $preset;
+		next GUEST if exists($input->{$kind}) && (!$preset ||
+			($input->{$kind} ne $key && $input->{$kind} ne $row{$kind}));
 		}
+	$row{'addresses'} = [ get_server_addresses($server) ];
 	push(@result, \%row);
 	}
-# Exact selectors return one object; the unfiltered endpoint returns an array.
-return defined($id) ? $result[0] : \@result;
+# A single UUID or name returns one object. Other requests return an array.
+return $exact ? $result[0] : \@result;
 }
 
 # generate_random_password() Uses 144 bits from the OS random source without
@@ -833,6 +932,27 @@ sub generate_random_password
 return substr(MIME::Base64::encode_base64(pack('H*',
 					       Cloudmin::Images::generate_id()),
 					  ''), 0, 24);
+}
+
+# resolve_creation_input(input) applies the same template and SSH
+# key rules to a creation request and its preview.
+sub resolve_creation_input
+{
+my ($input) = @_;
+check_api_presets('create', $input) if $api_account;
+# API accounts add their keys to the template's keys. Other callers' keys
+# replace them.
+my $extra_keys = $api_account ? delete($input->{'ssh_keys'}) : undef;
+$input = get_presets($api_account)->resolve($input)
+	if ($input->{'template'} || $input->{'plan'});
+if (length($extra_keys // '')) {
+	# Password-only templates cannot grant SSH keys.
+	die "The template does not allow SSH key login\n"
+		unless ($input->{'auth_type'} // 'keys') =~ /\A(?:keys|both)\z/;
+	$input->{'ssh_keys'} = join("\n", grep { length }
+		($input->{'ssh_keys'} // '', $extra_keys));
+	}
+return resolve_saved_ssh_keys($input, $api_account);
 }
 
 # get_vm_password_hash(jobs, input, [password]) Hashes a new password with
@@ -872,10 +992,10 @@ if (defined($password) && length($password)) {
 	die "Password hashing is unavailable on this host\n"
 		if (
 			$hash !~ /\A\$6\$rounds=500000\$[a-f0-9]{16}\$[.\/A-Za-z0-9]{86}\z/);
-	$jobs->save_credential($id, $remote_user, $username, $hash);
+	$jobs->save_credential($id, api_job_owner(), $username, $hash);
 	return $hash;
 	}
-my $hash = $jobs->credential($id, $remote_user, $username);
+my $hash = $jobs->credential($id, api_job_owner(), $username);
 # A reused form can omit plaintext only after retaining a matching hash.
 die "Enter an initial password\n" if (!$hash);
 return $hash;

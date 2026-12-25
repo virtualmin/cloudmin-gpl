@@ -125,10 +125,10 @@ try:
             archive.add(work / member, arcname=member)
     # Exercise inspection and restore through the normal controller.
     inspection = wait(api('backup_inspect', {
-        'target': {'mode': 'local', 'path': str(work)}, 'filename': 'fixture.tar',
+        'dest-mode': 'local', 'dest-path': str(work), 'filename': 'fixture.tar',
     }))
     wait(api('restore', {'inspection': inspection['id'],
-                         'pool': pool.UUIDString(), 'confirm': 1}))
+                         'pool': pool.UUIDString(), 'yes': 1}))
     # Libvirt detects the headers, but VM drivers must keep the saved formats.
     guest = conn.lookupByUUIDString(ident)
     assert not guest.isActive() and not guest.autostart(), 'Restored guest is running or has autostart enabled'

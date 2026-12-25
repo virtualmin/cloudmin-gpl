@@ -12,6 +12,53 @@ Passwords, license credentials and provider secrets are read from files. Use C<-
 
 Memory sizes without a suffix are in MiB; disk sizes are in GiB. Binary suffixes such as C<2G> and C<2 GiB> are accepted. Quote values that contain spaces. Examples use placeholder names and IDs; substitute values from your host's list commands.
 
+=head2 list-api-accounts
+
+Lists account IDs, allowed actions and assigned resources. Passwords are never returned.
+
+    cloudmin list-api-accounts --json
+
+=head2 create-api-account
+
+Creates an API-only login. The password is read from a file or standard input.
+
+A new account has no actions. C<--actions> accepts space-separated API action
+names. For example, C<machines start status> lets a script list its virtual
+machines, start one and check its jobs. Host-wide actions such as C<backup>
+require C<--vms '*'>. C<delete_disks> also needs C<delete>.
+
+Granted actions apply to all current and future virtual machines on the host
+by default. C<--vms> accepts space-separated virtual machine UUIDs to limit
+the assignment, or a quoted C<'*'> for all virtual machines.
+
+C<--templates> and C<--plans> accept space-separated IDs or a quoted C<'*'> for
+all available presets, including future ones. Use C<--default-template> and
+C<--default-plan> to choose allowed presets for requests that omit their IDs.
+An enabled account with C<create> needs both defaults. If only one template
+or plan is available, you can omit its default and Cloudmin selects it.
+
+To restrict client addresses, give C<--ips> together with C<--ip-mode allow>
+or C<--ip-mode deny>.
+
+    cloudmin create-api-account --name monitor --actions statistics --vms UUID --password-file -
+
+=head2 modify-api-account
+
+Updates the selected account. Omitted settings keep their existing values.
+Changing C<--ip-mode> to C<allow> or C<deny> also needs a new C<--ips> list.
+
+When you grant C<create>, Cloudmin keeps any saved defaults. If a default
+is missing and only one template or plan is available, Cloudmin selects it.
+If several are available, specify C<--default-template> or C<--default-plan>.
+
+    cloudmin modify-api-account --name monitor --id ACCOUNT_ID --enabled no
+
+=head2 delete-api-account
+
+Deletes the login. Its virtual machines stay on the host.
+
+    cloudmin delete-api-account --name monitor --id ACCOUNT_ID --yes
+
 =head2 list-systems
 
 With no filters, lists the virtual machines visible to the caller, ordered by name. The default table shows each machine's name, power state, CPU count, memory allocation and known IP addresses.
@@ -266,7 +313,7 @@ C<--enable-live> requires a stopped guest. It adds CPU slots, spare device ports
 
 =item Combined hardware edits
 
-C<--changes-file> reads a JSON array of up to 128 disk or interface edits. Each entry uses an API action and its fields, for example C<grow_disk> with C<target> and C<disk_gib>. An existing device can be changed only once in the array. Disk deletion requires the separate C<delete-disk> command.
+C<--changes-file> reads a JSON array of up to 128 disk or interface edits. Each entry uses an API action and its fields, for example C<grow_disk> with C<target> and C<disk>. An existing device can be changed only once in the array. Disk deletion requires the separate C<delete-disk> command.
 
 The whole request is validated before any changes, but disk growth cannot be undone if a later step fails. Use C<get-job> and C<recover-job> for an interrupted update. When its safety checks pass, C<discard-job> keeps completed growth and releases the machine for further edits.
 
@@ -328,7 +375,7 @@ For an installer ISO, use C<--install-source iso> and select an ISO image. Cloud
 
 =item Software and scripts
 
-C<--packages> accepts a quoted, space-separated package list. C<--software virtualmin-gpl> or C<virtualmin-pro> installs Virtualmin after initial cloud-init setup. C<--virtualmin-bundle LAMP> selects Apache, and C<LEMP> selects Nginx; C<--virtualmin-type full> or C<mini> chooses the installation size. Virtualmin Pro also requires C<--license-serial-file> and C<--license-file> for its own license credentials.
+C<--packages> accepts a quoted, space-separated package list. C<--software virtualmin-gpl> or C<virtualmin-pro> installs Virtualmin after initial cloud-init setup. C<--virtualmin-bundle LAMP> selects Apache, and C<LEMP> selects Nginx; C<--virtualmin-type full> or C<mini> chooses the installation size. For Virtualmin Pro, supply the serial number with C<--serial-number-file> and the license key with C<--license-key-file>.
 
 When B<Enable Virtualmin installation?> is disabled in Module Configuration, both review and creation reject requests to install Virtualmin. Templates that select Virtualmin directly or inherit it from Default Template are also blocked, even if the command overrides C<--software>. Re-enable the setting to use them.
 
@@ -1061,15 +1108,25 @@ changes are blocked.
 
 =head2 api
 
-Runs the raw JSON API entry point. Use C<cloudmin api ACTION> with a JSON request object on standard input. This is useful for API fields that have no named-command option or for clients that already construct API requests. With no action, it returns C<options>.
+Run C<cloudmin api ACTION> and pass a JSON object on standard input. If you omit C<ACTION>, Cloudmin runs C<options>.
+
+If the JSON includes C<action>, it must match the action on the command line. If it includes C<version>, the value must be C<1>.
+
+Use the named command's option names without C<-->, such as C<memory>, C<memory-limit> and C<disk>. Send file contents inline, such as C<password> for C<--password-file>. Send repeated values as JSON arrays and confirm destructive actions with C<"yes":1>.
+
+Local C<create> and C<review> default to C<start=yes> even if the template specifies C<start=no>. Send C<start=no> to leave the guest stopped. New storage pools start with the host unless you set C<autostart=no> when calling C<register_pool>.
 
 The raw response is a JSON object with C<version> and C<result> fields. Named commands use C<command>, C<status> and C<data> instead. Raw errors are written to standard error and exit 1. Do not add named-command output flags such as C<--json> or C<--multiline>.
 
-C<options>, C<list>, C<backups>, C<bridges> and C<storage> need no request body. C<machines> accepts an optional exact name or UUID selector and otherwise lists the visible inventory. Other actions take a JSON object with their documented fields. The root entry point supplies a form token when omitted, but callers remain responsible for other required fields such as revisions and confirmations.
+C<options>, C<list>, C<backups>, C<bridges>, C<storage>, C<license> and C<api_accounts> ignore standard input.
+
+C<machines> and C<ssh_keys> accept an empty request. By default, they list all visible virtual machines or saved SSH keys. To request one machine, supply its exact name in C<name> or its UUID in C<id>. To request one saved key, supply its ID in C<key>. Saved keys require Cloudmin Pro.
+
+Other actions require a JSON object. The local command supplies a token if needed. You must still include any required revisions and confirmations.
 
 Raw requests return their initial result without waiting for a job to finish. Use the returned job ID with C<get-job> or the raw C<status> action. When retrying a job submission, reuse the same request, token and attempt value so the API can return the existing job. A new named command generates a new token and submits a separate request.
 
-Use the virtual machine API reference for action-specific JSON fields. For example, the selector file below can contain C<{"id":"guest.example.com"}>, and the status request file can contain C<{"job":"JOB_ID"}>. A request file is often easier to review than a long shell-quoted object. Keep files containing passwords or provider credentials private.
+Use the virtual machine API reference for action-specific JSON fields. For example, the selector file below can contain C<{"name":"guest.example.com"}>, and the status request file can contain C<{"job":"JOB_ID"}>. A request file is often easier to review than a long shell-quoted object. Keep files containing passwords or provider credentials private.
 
     cloudmin api options
     cloudmin api machines < /root/machine-selector.json

@@ -542,6 +542,22 @@ $db->disconnect();
 return [ map { convert_from_json($_->[0]) } @$rows ];
 }
 
+# creation_ids(self, owner) maps an account's VM UUIDs to their creation jobs.
+# It includes clones and reads the whole history, not only the recent jobs
+# that list() returns.
+sub creation_ids
+{
+my ($self, $owner) = @_;
+my $db = $self->connect(0) || return {};
+my $rows = $db->selectall_arrayref(q{
+	SELECT json_extract(record, '$.request.uuid'), id FROM jobs
+	WHERE owner = ? AND COALESCE(json_extract(record, '$.request.operation'), 'create')
+		IN ('create', 'clone')
+}, undef, $owner);
+$db->disconnect();
+return { map { $_->[0] => $_->[1] } grep { defined($_->[0]) } @$rows };
+}
+
 # list_recovery(self, [owner]) Lists failed jobs still holding a reservation,
 # including older history.
 sub list_recovery

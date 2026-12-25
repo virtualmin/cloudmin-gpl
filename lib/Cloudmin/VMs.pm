@@ -112,6 +112,19 @@ return { capabilities => $caps, images => \@images, catalogue_images =>
 	 networks => \@networks, domains => $adapter->list_domains(1) };
 }
 
+# default_destinations(options) Chooses the pool and network for Automatic
+# from the same host inventory used to validate the request.
+sub default_destinations
+{
+my ($options) = @_;
+my $pools = $options->{'pools'} || [ ];
+my $networks = $options->{'networks'} || [ ];
+my ($pool) = grep { $_->{'name'} eq 'default' } @$pools;
+my ($network) = grep { $_->{'name'} eq 'default' } @$networks;
+return ( pool => ($pool || $pools->[0] || { })->{'id'},
+	 network => ($network || $networks->[0] || { })->{'key'} );
+}
+
 # image_metadata(self, image) Fills missing metadata from the exact downloaded
 # catalogue asset, not its name.
 sub image_metadata
@@ -160,6 +173,11 @@ die "Virtualmin installation is disabled in Module Configuration. ".
 	    !ref($input->{'software'}) &&
 	    ($input->{'software'} || '') =~ /\Avirtualmin-(?:gpl|pro)\z/);
 $options ||= $self->options();
+# Automatic settings are absent after template inheritance. Keep explicit
+# choices so a missing resource still fails validation.
+$input = { default_destinations($options), %$input }
+	if ($input->{'template'} &&
+	    (!exists($input->{'pool'}) || !exists($input->{'network'})));
 my $caps = $options->{'capabilities'};
 my %r;
 # Normalize only the accepted text fields before building the durable request.

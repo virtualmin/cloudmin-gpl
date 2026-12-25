@@ -1410,6 +1410,9 @@ push(@items, { type => 'item', desc => $text{'statistics_host_title'},
 push(@items,
      { type => 'cat', id => 'global_setting', desc => $text{'left_settings'},
        members => [
+	       (!$readonly && can_access('manage')
+		       ? ({ type => 'item', desc => $text{'apiaccess_title'},
+			    link => "$base/api_access.cgi" }) : ()),
 	       (!$access{'noconfig'} && !$config{'noprefs'}
 		       ? ({ type => 'item',
 			    desc => $text{'left_config'},
@@ -1891,8 +1894,6 @@ foreach my $kind (qw(template plan)) {
 		}
 	}
 @images = @{get_vm_form_images($options, $values{'image'} || $base{'image'})};
-my ($default_pool) = grep { $_->{'name'} eq 'default' } @pools;
-my ($default_network) = grep { $_->{'name'} eq 'default' } @networks;
 # Prefer the selected or base image, then an available cloud image before ISO.
 my ($selected_image) =
 	grep { $_->{'id'} eq ($values{'image'} || $base{'image'} || '') } @images;
@@ -1906,8 +1907,7 @@ my %defaults =
 		  '1', image => ($selected_image || { })->{'id'} || '',
 	  install_source => (($selected_image || { })->{'format'} ||
 			     '') eq 'iso' ? 'iso' : 'cloud',
-	  pool => ($default_pool || $pools[0] || { })->{'id'},
-	  network => ($default_network || $networks[0] || { })->{'key'},
+	  Cloudmin::VMs::default_destinations($options),
 	  cpus => $form_defaults->{'cpus'},
 	  memory_mib => $form_defaults->{'memory_mib'},
 	  disk_gib => $form_defaults->{'disk_gib'}, username =>

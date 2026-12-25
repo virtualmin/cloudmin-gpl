@@ -101,7 +101,7 @@ def request(path, fields=None):
 # add_disk() records each new libvirt volume for cleanup even after a
 # failed check.
 def add_disk():
-    change('add_disk', {'pool': pool.UUIDString(), 'disk_gib': .125})
+    change('add_disk', {'pool': pool.UUIDString(), 'disk': .125})
     disks = cli('settings', {'id': ident})['disks']
     disk = next(d for d in disks if d['volume_info']['name'] not in volumes)
     volumes.add(disk['volume_info']['name'])

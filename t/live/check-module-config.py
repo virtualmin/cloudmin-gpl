@@ -16,6 +16,7 @@ import time
 import urllib.parse
 import urllib.request
 
+from api_auth import ApiAuth
 from theme_support import is_spa_theme
 
 # Run account and configuration changes only on an authorized Linux test host.
@@ -195,6 +196,7 @@ try:
         )
 
     # Log in through Webmin and inspect the real configuration form.
+    opener.add_handler(ApiAuth(user, password))
     request('/session_login.cgi')
     request(
         '/session_login.cgi',
@@ -380,6 +382,16 @@ try:
         flush=True,
     )
 
+    # A Webmin administrator can view charts but cannot use the remote API.
+    api = '/server-manager/api.cgi?action=statistics'
+    charts = '/server-manager/statistics.cgi?action=statistics'
+    assert 'Only dedicated API accounts' in json.loads(request(api))['error']
+    assert 'result' in json.loads(request(charts))
+    # MiniServ passes extra path segments to the CGI with the UI session.
+    extra = json.loads(request('/server-manager/api.cgi/x?action=options'))
+    assert extra.get('error') == 'Extra path after api.cgi is not supported'
+    assert 'result' not in extra
+
     # Saving the collection switch stops the process and disables boot startup.
     assert (
         subprocess.run(
@@ -394,9 +406,7 @@ try:
         != 0
     )
     # Disabling collection must keep history and hide old live readings.
-    result = json.loads(request('/server-manager/api.cgi?action=statistics'))[
-        'result'
-    ]
+    result = json.loads(request(charts))['result']
     assert (
         not result['collector']['enabled']
         and not result['collector']['available']
@@ -481,9 +491,7 @@ try:
     # The process can start before its first sample is available.
     deadline = time.monotonic() + 40
     while True:
-        result = json.loads(
-            request('/server-manager/api.cgi?action=statistics')
-        )['result']
+        result = json.loads(request(charts))['result']
         # A fresh sample confirms that collection resumed.
         if result['collector']['available']:
             break

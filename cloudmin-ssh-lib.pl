@@ -1,9 +1,7 @@
-# Key APIs require Pro and host access. Changes and private downloads also
-# require a form token.
+# Key APIs require Pro. Changes and private downloads require a form token.
 use strict;
 use warnings;
-our ($module_root_directory, $module_var_directory, $remote_user,
-     $guest_login_accounts_cache);
+our ($module_root_directory, $module_var_directory, $guest_login_accounts_cache);
 
 # has_ssh_key_manager() checks whether the Pro key module is installed.
 sub has_ssh_key_manager
@@ -11,28 +9,32 @@ sub has_ssh_key_manager
 return -r "$module_root_directory/pro/SSHKeys.pm";
 }
 
-# get_ssh_key_manager() opens the Pro library for host administrators. The store
-# checks manage access for writes and private-key downloads.
+# get_ssh_key_manager([public_read]) lets approved VM actions resolve public
+# keys. Library writes and private downloads require host management.
 sub get_ssh_key_manager
 {
-# Both the host grant and installed extension are required, including for reads.
-require_access('host');
+my ($public_read) = @_;
+# Normal library requests require host access.
+require_access('host') unless $public_read;
 die "SSH key management requires Cloudmin Pro\n" if (!has_ssh_key_manager());
 require "$module_root_directory/pro/SSHKeys.pm";
 # Recheck permissions per operation and serialize library changes.
 return Cloudmin::Pro::SSHKeys->new(directory =>
 					   "$module_var_directory/ssh-keys",
 	# access(write) requires manage permission when write is true.
-				   access => sub { require_access($_[0] ? 'manage' : 'host'); },
+				   access => sub {
+		require_access($_[0] ? 'manage' : 'host')
+			if $_[0] || !$public_read;
+		},
 	# lock(callback) runs the store's update under its shared lock.
 				   lock => sub { get_vm_jobs()->lock('ssh-key-library', $_[0]) });
 }
 
-# resolve_saved_ssh_keys(input) resolves library keys before VM validation. Pro
-# merges selected and automatic public keys when the request allows it.
+# resolve_saved_ssh_keys(input, [provision]) resolves keys before VM validation.
+# Pro merges selected and automatic public keys when the request allows it.
 sub resolve_saved_ssh_keys
 {
-my ($input) = @_;
+my ($input, $provision) = @_;
 # GPL preserves plain public-key input but rejects library selections.
 if (!has_ssh_key_manager()) {
 	die "Saved SSH keys require Cloudmin Pro\n"
@@ -40,13 +42,13 @@ if (!has_ssh_key_manager()) {
 	return $input;
 	}
 # Pro also checks whether the installation or clone mode accepts keys.
-return get_ssh_key_manager()->resolve($input);
+return get_ssh_key_manager($provision)->resolve($input);
 }
 
 # guest_ssh_service(id) returns (service, guest) for one UUID. Callers check Pro
-# and host access first; id is a guest UUID. Agent commands use a writable
-# adapter and bounded virsh calls. Listings are reads and also run for read-only
-# sessions; Webmin vetoes the other commands for them.
+# and either host access or the API account's grant for this guest. Agent
+# commands use a writable adapter and bounded virsh calls. Listings are reads
+# and also run for read-only sessions. Webmin vetoes other commands for them.
 sub guest_ssh_service
 {
 my ($id) = @_;
@@ -199,20 +201,29 @@ $guest_login_accounts_cache->{$id} = $accounts if ($guest_login_accounts_cache);
 return $accounts;
 }
 
-# call_ssh_key_api(action, input) dispatches synchronous key requests. input
-# holds the action fields and a token for writes or private downloads.
+# call_ssh_key_api(action, input, [guest_grant]) handles key requests.
+# guest_grant means the caller already checked an API account's grant for this
+# guest. Guest key changes then skip the host check but still need a writable
+# session, a license and a token.
 sub call_ssh_key_api
 {
-my ($action, $input) = @_;
-my $manager = get_ssh_key_manager();
+my ($action, $input, $guest_grant) = @_;
+my $manager = get_ssh_key_manager($guest_grant);
 # Ordinary inventory never returns private key material.
 return $input->{'key'}
 	? $manager->get($input->{'key'})
 	: $manager->list() if ($action eq 'ssh_keys');
 # Only public inventories bypass the write permission and token checks.
 if ($action ne 'guest_ssh_keys') {
-	require_access('manage');
-	get_image_jobs()->check_token($remote_user, $input->{'token'});
+	if ($guest_grant) {
+		die "Virtual machine changes are disabled in read-only mode\n"
+			if is_readonly_mode();
+		require_cloudmin_license();
+		}
+	else {
+		require_access('manage');
+		}
+	get_image_jobs()->check_token(api_job_owner(), $input->{'token'});
 	}
 my $result;
 # Translate the API library selector into the store's record identifier.

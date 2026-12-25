@@ -42,7 +42,7 @@ The private cache is tied to the license and host identity. A modified cache, or
 
 ## API and CLI
 
-`license` returns status without the key, including `allowed`, `state`, `message` and any `deadline`. `check_license` refreshes it. `change_license` accepts `serial` and `license_key`. `deregister_license` requires `confirm=1`.
+`license` returns status without the key, including `allowed`, `state`, `message` and any `deadline`. `check_license` refreshes it. `change_license` accepts `serial` and `key`. `deregister_license` requires `yes=1`.
 
 All license actions require host access. Writes also require a writable session and a form token, plus POST over HTTP. These actions remain available while licensing blocks other changes.
 

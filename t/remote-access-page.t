@@ -1,5 +1,7 @@
 use strict;
 use warnings;
+# MiniServ runs both remote access CGIs in the Cloudmin module package.
+package server_manager;
 use FindBin qw($Bin);
 use lib "$Bin/lib";
 use CloudminTest;
@@ -105,13 +107,13 @@ local $ENV{'REQUEST_METHOD'} = $options->{'method'} || 'GET';
 local $ENV{'CONTENT_LENGTH'} = 0;
 no warnings qw(redefine once);
 # ReadParse() leaves the supplied fixture fields in %in.
-local *main::ReadParse = sub { };
+local *server_manager::ReadParse = sub { };
 # error_setup(message) suppresses Webmin's page-wide error setup.
-local *main::error_setup = sub { };
+local *server_manager::error_setup = sub { };
 # PrintHeader() captures a standalone response without Webmin's normal shell.
-local *main::PrintHeader = sub { print "Content-Type: text/html\n\n"; };
+local *server_manager::PrintHeader = sub { print "Content-Type: text/html\n\n"; };
 # error(message) exposes a CGI refusal as the captured exception.
-local *main::error = sub { die "$_[0]\n"; };
+local *server_manager::error = sub { die "$_[0]\n"; };
 
 # error_html(message) escapes non-license errors in this CGI fixture.
 sub error_html
@@ -119,9 +121,9 @@ sub error_html
 return html_escape($_[0]);
 }
 # error_message(error) retains the original exception for assertions.
-local *main::error_message = sub { $_[0] };
+local *server_manager::error_message = sub { $_[0] };
 # lock_file(file, [readonly], [forcefile], [nodiff]) injects tab lock failures.
-local *main::lock_file = sub {
+local *server_manager::lock_file = sub {
 	if ($_[0] eq "$module_var_directory/remote-access-tab-".
 	    urlize($remote_user)) {
 		# Exercise both native lock failure forms without
@@ -135,7 +137,7 @@ local *main::lock_file = sub {
 	return $lock_file->(@_);
 	};
 # write_file(file, data, [join], [sort]) injects tab-preference write errors.
-local *main::write_file = sub {
+local *server_manager::write_file = sub {
 	if ($_[0] eq "$module_var_directory/remote-access-tab-".
 	    urlize($remote_user)) {
 		# Count tab writes and fail only the requested
@@ -148,19 +150,19 @@ local *main::write_file = sub {
 	return $write_file->(@_);
 	};
 # is_readonly_mode() uses the test's read-only setting.
-local *main::is_readonly_mode = sub { $options->{'readonly'} };
+local *server_manager::is_readonly_mode = sub { $options->{'readonly'} };
 # can_access(action, uuid) grants only the selected guest and actions.
-local *main::can_access = sub { ($_[1] || '') eq $uuid && $grants->{$_[0]} };
+local *server_manager::can_access = sub { ($_[1] || '') eq $uuid && $grants->{$_[0]} };
 # foreign_check(module) simulates an installed or missing terminal dependency.
-local *main::foreign_check = sub { !$options->{'missing_xterm'} };
+local *server_manager::foreign_check = sub { !$options->{'missing_xterm'} };
 # can_vm_webmin(uuid) models an independent grant for the proxy tab.
-local *main::can_vm_webmin =
+local *server_manager::can_vm_webmin =
 	sub { !$options->{'readonly'} && $grants->{'webmin'} };
 # vm_webmin_direct_url(vm) supplies a guest URL without contacting the proxy.
-local *main::vm_webmin_direct_url = sub { 'https://192.0.2.1:10000/' };
+local *server_manager::vm_webmin_direct_url = sub { 'https://192.0.2.1:10000/' };
 # vm_webmin_url(vm, [change], [approval]) models pending and
 # accepted IP changes.
-local *main::vm_webmin_url = sub {
+local *server_manager::vm_webmin_url = sub {
 	push(@calls, [ 'proxy' ]);
 	# Keep the submitted address pair available for acceptance assertions.
 	push(@calls, [ 'accept_address', $_[2] ]) if ($_[2]);
@@ -175,29 +177,29 @@ local *main::vm_webmin_url = sub {
 		: '/prefix/servers/link.cgi/123/';
 	};
 # require_webmin_registration() keeps the registration grant separate from view.
-local *main::require_webmin_registration =
+local *server_manager::require_webmin_registration =
 	sub { die "Denied\n" if (!$grants->{'register'}); };
 # register_vm_webmin(job) records success or simulates a retry failure.
-local *main::register_vm_webmin = sub {
+local *server_manager::register_vm_webmin = sub {
 	# Failed retries must leave the saved progress warning in place.
 	die "$options->{'registration_error'}\n"
 		if ($options->{'registration_error'});
 	push(@calls, [ 'register', $_[0]->{'id'} ]);
 	};
 # get_vm_jobs() shares the same in-memory creation record across retry calls.
-local *main::get_vm_jobs =
+local *server_manager::get_vm_jobs =
 	sub { bless { job => $options->{'job'} }, 'ConsolePageJobs' };
 # get_libvirt([writable]) records the requested mode without contacting libvirt.
-local *main::get_libvirt = sub {
+local *server_manager::get_libvirt = sub {
 	push(@calls, [ 'adapter', $_[0] ]);
 	return bless { calls => \@calls, vm => $vm }, 'ConsolePageAdapter';
 	};
 # get_image_jobs() supplies the token stub without opening a job store.
-local *main::get_image_jobs = sub { bless { }, 'ConsolePageJobs' };
+local *server_manager::get_image_jobs = sub { bless { }, 'ConsolePageJobs' };
 # get_terminal_key(vm) supplies no key, so the form offers password login.
-local *main::get_terminal_key = sub { undef };
+local *server_manager::get_terminal_key = sub { undef };
 # start_terminal(request) records a validated request without launching SSH.
-local *main::start_terminal = sub {
+local *server_manager::start_terminal = sub {
 	push(@calls, [ 'connect', $_[0] ]);
 	save_terminal_login($uuid, 'a' x 32, 'pending', $_[0]);
 	if ($options->{'terminal_error'}) {
@@ -208,42 +210,42 @@ local *main::start_terminal = sub {
 	return ( 'wss://fixture/terminal', 12345, 'a' x 32 );
 	};
 # get_current_theme_info_cached() selects SPA or full-page client startup.
-local *main::get_current_theme_info_cached =
+local *server_manager::get_current_theme_info_cached =
 	sub { { spa => $options->{'spa'} // 1 } };
 # get_vm_form_defaults(config) supplies the fixture's default guest account.
-local *main::get_vm_form_defaults = sub { { username => 'cloudmin' } };
+local *server_manager::get_vm_form_defaults = sub { { username => 'cloudmin' } };
 # get_webprefix() exercises URLs behind a reverse-proxy path prefix.
-local *main::get_webprefix = sub { '/prefix' };
+local *server_manager::get_webprefix = sub { '/prefix' };
 # get_webmin_version() supplies a stable version for renderer asset URLs.
-local *main::get_webmin_version = sub { '2.700' };
+local *server_manager::get_webmin_version = sub { '2.700' };
 # ui_print_header(subtitle, title, ...) captures the Help
 # target and badge markup.
-local *main::ui_print_header = sub {
+local *server_manager::ui_print_header = sub {
 	$help = $_[3];
 	print "<header>$_[1]<span>$_[0]</span>".($_[7] || '')."</header>\n";
 	};
 # ui_print_footer([links...]) records any return links requested by the page.
-local *main::ui_print_footer = sub { @footer = @_; };
+local *server_manager::ui_print_footer = sub { @footer = @_; };
 # vm_header_status(vm, [pending_only]) omits unrelated power and change badges.
-local *main::vm_header_status = sub { '' };
+local *server_manager::vm_header_status = sub { '' };
 # select_theme_server(vm) avoids changing the fixture user's saved selection.
-local *main::select_theme_server = sub { };
+local *server_manager::select_theme_server = sub { };
 # show_vm_pending_styles() omits unrelated pending-change styling.
-local *main::show_vm_pending_styles = sub { '' };
+local *server_manager::show_vm_pending_styles = sub { '' };
 # show_status_summary(vm, [reopen], [message]) renders the real status card.
-local *main::show_status_summary = sub {
+local *server_manager::show_status_summary = sub {
 	push(@calls, [ 'status', $_[1] ]);
 	return $show_status_summary->(@_);
 	};
 # show_status_script() omits the browser's live status subscription code.
-local *main::show_status_script = sub { '' };
+local *server_manager::show_status_script = sub { '' };
 # foreign_config(module) supplies a fixed palette without reading host settings.
-local *main::foreign_config = sub { ( theme => 'dark' ) };
+local *server_manager::foreign_config = sub { ( theme => 'dark' ) };
 # load_module_preferences(module, config) retains the fixture's chosen palette.
-local *main::load_module_preferences = sub { };
+local *server_manager::load_module_preferences = sub { };
 # foreign_require(module) uses the terminal stubs below
 # instead of loading xterm.
-local *main::foreign_require = sub { };
+local *server_manager::foreign_require = sub { };
 # get_terminal_options(theme) provides the colors required by the real CGI.
 local *xterm::get_terminal_options =
 	sub { { theme => { background => '#000', foreground => '#fff' } } };

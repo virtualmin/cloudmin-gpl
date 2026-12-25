@@ -63,7 +63,7 @@ cloudmin list-backups
 
 Each backup command selects one machine and waits for its job by default. `--no-wait` returns the job ID immediately. `--json` prints the final job record, or the initial record with `--no-wait`. `cloudmin help backup-systems` explains destination options. Passwords and provider credentials use `--dest-password-file`, `--dest-access-file`, `--dest-secret-file` and the other file options. `--dest-key-file` supplies an SSH private key path on the host. Unknown or changed SSH host keys must first be approved in the backup form.
 
-Replace the example IDs with the 32-character job IDs returned by Cloudmin. Raw `backup`, `backup_inspect` and `restore` requests return a job to poll; the named commands poll it automatically. For an archive outside the local inventory, inspection accepts `target` and `filename` instead of `backup`. The filename must end in `.tar` or `.tar.gz`. For HTTP, send JSON to `api.cgi` with `version`, `action`, `token` and the same operation fields.
+Replace the example IDs with the 32-character job IDs returned by Cloudmin. Raw `backup`, `backup_inspect` and `restore` requests return a job to poll; the named commands poll it automatically. Use `dest-mode` and `dest-path` for the destination, for example `"dest-mode":"local","dest-path":"/srv/backups"`. Supply credentials inline, such as `dest-password` for SSH. To inspect an archive outside the local inventory, send the destination fields and `filename`. To restore, send `inspection`, `pool` and `yes=1`. The filename must end in `.tar` or `.tar.gz`. For HTTP, send JSON to `api.cgi` with `version`, `action`, `token` and the same operation fields.
 
 ## Tests
 

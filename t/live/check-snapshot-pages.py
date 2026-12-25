@@ -20,6 +20,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from ui_controller import controller
+
 # Account and snapshot fixtures belong on the authorized Linux host.
 if sys.platform != 'linux' or os.geteuid() != 0:
     raise SystemExit('Run on an authorized Linux test host as root')
@@ -68,13 +70,16 @@ class Inputs(HTMLParser):
     def __init__(self, page):
         super().__init__()
         self.values = {}
+        self.notes_placeholder = None
         self.feed(page)
 
     # handle_starttag(self, tag, attrs) collects successful named inputs.
     def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == 'textarea' and attrs.get('name') == 'description':
+            self.notes_placeholder = attrs.get('placeholder')
         # Ignore page elements that cannot supply an input value.
         if tag == 'input':
-            attrs = dict(attrs)
             # Unchecked switches and radio buttons are absent from a
             # browser POST.
             if (
@@ -127,14 +132,7 @@ def check_readonly(theme, path):
             {'user': reader, 'pass': password, 'page': path},
             client,
         )
-        response = request(
-            '/server-manager/api.cgi?action=snapshots&id=' + guest.UUIDString(),
-            client=client,
-        )
-        assert response.lstrip().startswith('{'), (
-            'Read-only API did not return JSON'
-        )
-        data = json.loads(response)
+        data = controller(reader, {'action': 'snapshots', 'id': guest.UUIDString()})
         assert 'error' not in data, data.get('error')
         assert (
             len(data['result']['snapshots']) == 2
@@ -151,16 +149,13 @@ def check_readonly(theme, path):
                 and 'view=delete' not in html
                 and 'view=create' not in html
             )
-        denied = json.loads(
-            request(
-                '/server-manager/api.cgi',
-                {
-                    'action': 'snapshot_create',
-                    'id': guest.UUIDString(),
-                    'token': 'invalid',
-                },
-                client,
-            )
+        denied = controller(
+            reader,
+            {
+                'action': 'snapshot_create',
+                'id': guest.UUIDString(),
+                'token': 'invalid',
+            },
         )
         assert 'read-only' in denied.get('error', ''), denied
     finally:
@@ -326,14 +321,20 @@ def render(cookies, path, screenshot, points):
                 )
                 == 1
             )
-            # The shared widget draws its visible button on the inner span.
-            buttons = evaluate(
-                'Array.from(document.querySelectorAll(".cloudmin-snapshot-history .ui_action_content")).map(b => ({text:b.textContent.trim(),height:b.getBoundingClientRect().height,font:parseFloat(getComputedStyle(b).fontSize),icon:!!b.querySelector("svg")}))'
-            )
-            assert all(
-                button['height'] >= button['font'] * 1.5 and button['icon']
-                for button in buttons
-            ), buttons
+            # Each theme sizes compact actions differently. Both the label
+            # and icon must fit inside the clickable area.
+            assert evaluate(
+                '''Array.from(document.querySelectorAll(".cloudmin-snapshot-history .ui_action"))
+                    .every(button => {
+                        const box = button.getBoundingClientRect();
+                        return [".ui_action_content > span", "svg"].every(selector => {
+                            const part = button.querySelector(selector)?.getBoundingClientRect();
+                            return part?.height > 0 && part.width > 0 &&
+                                part.left >= box.left - 1 && part.right <= box.right + 1 &&
+                                part.top >= box.top - 1 && part.bottom <= box.bottom + 1;
+                        });
+                    })'''
+            ), 'Snapshot action label or icon is missing or clipped'
             assert evaluate(
                 '(() => { const p = document.querySelector(".cloudmin-snapshot-intro"), c = document.querySelector(".cloudmin-snapshot-history"); return c.getBoundingClientRect().top - p.getBoundingClientRect().bottom >= parseFloat(getComputedStyle(p).marginBottom) - 1 && parseFloat(getComputedStyle(p).marginBottom) > 0; })()'
             ), 'Introduction must have the configured gap before history'
@@ -683,11 +684,10 @@ try:
             {'user': username, 'pass': password, 'page': path},
         )
         create_page = request(path + '&view=create')
-        assert (
-            'Optional notes' in create_page
-            and 'Notes (optional)' not in create_page
-        )
-        form = Inputs(create_page).values
+        create = Inputs(create_page)
+        assert re.search(r'>\s*Notes\s*<', create_page), 'Missing Notes label'
+        assert create.notes_placeholder == 'Optional', 'Missing notes placeholder'
+        form = create.values
         assert {'token', 'revision', 'id', 'action', 'label'} <= form.keys()
         form['label'] = 'Before upgrade <test>'
         form['description'] = 'Saved from the snapshot page'
@@ -729,24 +729,22 @@ try:
             str((options.screenshots_dir or directory) / (theme + '.png')),
             {point: False, child: True},
         )
-        # A rejected submission must retain an explicitly unchecked start box.
-        retry = Inputs(
+        # An expired restore must show an error and leave the guest running.
+        expired = Inputs(
             request(
                 path + '&view=restore&snapshot=' + urllib.parse.quote(child)
             )
         ).values
-        assert retry.get('restart') == '1', (
+        assert expired.get('restart') == '1', (
             'Live snapshot should default to starting'
         )
-        retry.pop('restart')
-        retry['token'] = 'invalid'
-        rejected = Inputs(
-            request('/server-manager/snapshots.cgi', retry)
-        ).values
-        assert (
-            rejected.get('action') == 'snapshot_restore'
-            and 'restart' not in rejected
-        )
+        expired.pop('restart')
+        expired['token'] = 'invalid'
+        rejected = request('/server-manager/snapshots.cgi', expired)
+        assert 'This form has expired' in rejected
+        assert 'action' not in Inputs(rejected).values
+        assert guest.isActive() and guest.snapshotCurrent().getName() == child
+        assert set(guest.snapshotListNames()) == {point, child}
         # The firmware-only fixture cannot shut down as a real operating system.
         guest.destroy()
         review = request(
@@ -754,9 +752,15 @@ try:
         )
         assert 'Changes made since this snapshot will be discarded' in review
         assert guest.listAllSnapshots(0), 'Opening confirmation changed data'
+        # Override the default for a stopped snapshot and verify the result.
+        restore = Inputs(review).values
+        assert 'restart' not in restore
+        restore['restart'] = '1'
         assert 'Restoring snapshot' in request(
-            '/server-manager/snapshots.cgi', Inputs(review).values
+            '/server-manager/snapshots.cgi', restore
         )
+        assert guest.isActive() and guest.snapshotCurrent().getName() == point
+        guest.destroy()
         deletion = request(
             path + '&view=delete&snapshot=' + urllib.parse.quote(point)
         )
@@ -775,9 +779,7 @@ try:
         )
         # Expose a failed deletion response without assuming the operation ran.
         if 'Deleting snapshot' not in result:
-            records = json.loads(
-                request('/server-manager/api.cgi?action=list')
-            )['result']
+            records = controller(username, {'action': 'list'})['result']
             errors = [
                 j.get('error')
                 for j in records
@@ -796,15 +798,13 @@ try:
             '/server-manager/snapshots.cgi', Inputs(deletion).values
         )
         assert not guest.listAllSnapshots(0)
-        invalid = json.loads(
-            request(
-                '/server-manager/api.cgi',
-                {
-                    'action': 'snapshot_create',
-                    'id': guest.UUIDString(),
-                    'token': 'invalid',
-                },
-            )
+        invalid = controller(
+            username,
+            {
+                'action': 'snapshot_create',
+                'id': guest.UUIDString(),
+                'token': 'invalid',
+            },
         )
         assert invalid.get('error'), 'Invalid token accepted'
         subprocess.run(

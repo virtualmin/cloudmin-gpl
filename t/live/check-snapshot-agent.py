@@ -161,14 +161,14 @@ def edit_with_snapshot():
                 'id': ident,
                 'revision': settings['revision'],
                 'cpus': cpus,
-                'memory_mib': 896,
-                'description': 'Edited with snapshots',
+                'memory': 896,
+                'desc': 'Edited with snapshots',
                 'changes': [
                     {
                         'action': 'update_interface',
                         'mac': settings['interfaces'][0]['mac'],
-                        'inbound_kib': 2048,
-                        'outbound_kib': 2048,
+                        'inbound-kib': 2048,
+                        'outbound-kib': 2048,
                     }
                 ],
             },
@@ -332,7 +332,7 @@ try:
                 'id': ident,
                 'revision': history['revision'],
                 'snapshot': point['id'],
-                'confirm': 1,
+                'yes': 1,
                 'shutdown': 1,
                 'restart': 1,
             },
@@ -373,7 +373,7 @@ try:
                 'id': ident,
                 'revision': history['revision'],
                 'snapshot': point['id'],
-                'confirm': 1,
+                'yes': 1,
             },
         )
     )
@@ -464,7 +464,7 @@ try:
                 'id': ident,
                 'revision': history['revision'],
                 'snapshot': point['id'],
-                'confirm': 1,
+                'yes': 1,
                 'shutdown': 1,
                 'restart': 1,
             },

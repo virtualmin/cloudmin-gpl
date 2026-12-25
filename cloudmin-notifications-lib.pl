@@ -26,12 +26,12 @@ return Cloudmin::Notifications->new(
 		"$module_var_directory/notifications");
 }
 
-# call_notification_api(action, input) dispatches a notification API request.
-# input is a request hash. Check host or guest access before reading storage;
-# mutations also require management access and a signed token.
+# call_notification_api(action, input, [login]) checks host or guest access
+# before reading notifications. Changes also require management access and
+# a token issued to the caller.
 sub call_notification_api
 {
-my ($action, $in) = @_;
+my ($action, $in, $login) = @_;
 my $owner;
 if ($action eq 'notifications' && defined($in->{id}) && $in->{id} ne 'host') {
 	# Delegated viewers may read only one explicitly authorized guest.
@@ -84,7 +84,7 @@ if ($action eq 'notification_config') {
 die "Notification changes are disabled in read-only mode\n"
 	if is_readonly_mode();
 require_access('manage');
-get_image_jobs()->check_token($remote_user, $in->{token});
+get_image_jobs()->check_token($login // $remote_user, $in->{token});
 my $result;
 if ($action eq 'save_notification_target') {
 	# Validate the full destination, including address and token changes.

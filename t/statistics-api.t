@@ -161,6 +161,8 @@ my $html = show_statistics($vm);
 like($html, qr/class="[^"]*\bcloudmin-statistics\b/, 'chart panel rendered');
 like($html, qr/class="[^"]*\bui_page\b/, 'page uses the shared widget tokens');
 like($html, qr/statistics\.js/, 'Cloudmin helper included');
+like($html, qr{/server-manager/statistics\.cgi},
+     'chart requests use the statistics handler independently of remote API access');
 like($html,
      qr/class="[^"]*\bui_segmented\b[^"]*"[^>]*>.*?name="statistics_range"/s,
      'period segments use the shared control');

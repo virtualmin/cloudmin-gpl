@@ -22,6 +22,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from ui_controller import api, controller
+
 # VM creation and account setup belong on the disposable Linux VM.
 if platform.system() != 'Linux' or os.geteuid() != 0:
     raise SystemExit('Run only on a disposable Linux VM as root')
@@ -133,23 +135,12 @@ class Inputs(HTMLParser):
             self.messages.append(data.strip())
 
 
-# request(path, [fields], [as_json])
-def request(path, fields=None, as_json=False):
-    """
-    Send same-origin requests and retain HTTP errors for explicit assertions.
-    """
-    data = None
+def request(path, fields=None):
+    # Send form data only for POST requests.
     headers = {'Referer': base + '/server-manager/machine_form.cgi'}
-    # Encode POST fields using the requested public API or form format.
+    data = None
     if fields is not None:
-        data = (
-            json.dumps(fields) if as_json else urllib.parse.urlencode(fields)
-        ).encode()
-        headers['Content-Type'] = (
-            'application/json'
-            if as_json
-            else 'application/x-www-form-urlencoded'
-        )
+        data = urllib.parse.urlencode(fields).encode()
     try:
         response = opener.open(
             urllib.request.Request(base + path, data=data, headers=headers),
@@ -161,24 +152,6 @@ def request(path, fields=None, as_json=False):
         page = response.read().decode()
         assert 'Error - Perl execution failed' not in page, path + ' crashed'
         return response.status, page
-
-
-# api(action, [fields])
-def api(action, fields=None):
-    """Submit jobs and read their state through the public HTTP API."""
-    # Read-only API calls can use a GET without a request body.
-    if fields is None:
-        status, page = request('/server-manager/api.cgi?action=' + action)
-    # Submissions send JSON fields through the same public endpoint.
-    else:
-        status, page = request(
-            '/server-manager/api.cgi', {'action': action, **fields}, True
-        )
-    result = json.loads(page)
-    assert status == 200 and 'result' in result, result.get(
-        'error', 'API failed'
-    )
-    return result['result']
 
 
 # inspect(job)
@@ -382,7 +355,7 @@ try:
                 + 'echo after >> /var/lib/cloudmin-install/order\n',
             )
             if args.software_test == 'files':
-                # The chooser and API share restricted access to this
+                # The chooser and controller share restricted access to this
                 # fixture directory.
                 Path(work).chmod(0o755)
                 subprocess.run(
@@ -398,28 +371,24 @@ try:
                     fields[script + '_mode'] = 'file'
                     fields[script + '_path'] = str(path)
                 # A manually entered path must obey the same ACL as the chooser.
-                _, denied = request(
-                    '/server-manager/api.cgi',
+                denied = controller(
+                    'cloudmin-ui-check',
                     {
                         **fields,
                         'action': 'review',
                         'before_script_path': '/etc/hostname',
                     },
-                    True,
                 )
-                assert 'allowed host directories' in json.loads(denied).get(
+                assert 'allowed host directories' in denied.get(
                     'error', ''
                 ), denied
                 before_path = Path(fields['before_script_path'])
                 before_path.chmod(0o600)
-                _, denied = request(
-                    '/server-manager/api.cgi',
+                denied = controller(
+                    'cloudmin-ui-check',
                     {**fields, 'action': 'review'},
-                    True,
                 )
-                assert 'Cannot open the guest script file' in json.loads(
-                    denied
-                ).get('error', ''), denied
+                assert 'Cannot open the guest script file' in denied.get('error', ''), denied
                 before_path.chmod(0o644)
                 reviewed = api('review', fields)
                 assert (
@@ -489,12 +458,11 @@ try:
                 {'username': 'different'},
                 {'token': api('options')['token']},
             ):
-                _, rejected = request(
-                    '/server-manager/api.cgi',
+                rejected = controller(
+                    'cloudmin-ui-check',
                     {'action': 'review', **retained, **changed},
-                    True,
                 )
-                assert 'Enter an initial password' in json.loads(rejected).get(
+                assert 'Enter an initial password' in rejected.get(
                     'error', ''
                 )
             print(
@@ -505,12 +473,11 @@ try:
         # validation call.
         _, fresh_form = request('/server-manager/machine_form.cgi')
         fields['token'] = Inputs(fresh_form).fields['token']
-        status, invalid = request(
-            '/server-manager/api.cgi',
+        invalid = controller(
+            'cloudmin-ui-check',
             {'action': 'create', **fields, 'token': 'invalid'},
-            True,
         )
-        assert status == 200 and 'error' in json.loads(invalid), (
+        assert 'error' in invalid, (
             'Missing CSRF validation'
         )
         # Exercise the browser form when requested, including its signed token.
@@ -528,7 +495,7 @@ try:
             job = next(
                 job for job in api('list') if job['name'] == fields['name']
             )
-        # Otherwise create through the public JSON API.
+        # Otherwise create through the same controller as the form.
         else:
             job = api('create', fields)
         job_id = job['id']
@@ -542,12 +509,11 @@ try:
         )
         # A reused form must reject a different VM instead of returning
         # this job.
-        _, reused = request(
-            '/server-manager/api.cgi',
+        reused = controller(
+            'cloudmin-ui-check',
             {'action': 'create', **fields, 'name': fields['name'] + '-other'},
-            True,
         )
-        assert 'Reload the page' in json.loads(reused).get('error', '')
+        assert 'Reload the page' in reused.get('error', '')
         print('Submission is idempotent; waiting for creation', flush=True)
         deadline = time.monotonic() + (
             8200
@@ -560,10 +526,7 @@ try:
         )
         previous_phase = None
         while time.monotonic() < deadline:
-            status, body = request(
-                '/server-manager/api.cgi?action=status&job=' + job_id
-            )
-            job = json.loads(body)['result']
+            job = api('status', {'job': job_id})
             if (args.virtualmin or args.software_test) and job[
                 'phase'
             ] != previous_phase:

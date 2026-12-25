@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Check the installed license page and HTTP permissions without changing a
-license.
+Check the GPL overview or Pro license page and each role's permissions
+without changing a license.
 """
 
 import http.cookiejar
@@ -18,6 +18,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from ui_controller import controller
+
 assert os.uname().sysname == 'Linux' and os.geteuid() == 0
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument(
@@ -28,6 +30,8 @@ parser.add_argument(
 args = parser.parse_args()
 helper = Path(__file__).with_name('webmin-user.pl')
 base = 'https://127.0.0.1:10000'
+pro = (Path(__file__).resolve().parents[2] / 'pro/license.cgi').is_file()
+page_path = '/server-manager/' + ('pro/license.cgi' if pro else 'index.cgi')
 
 
 class Inputs(HTMLParser):
@@ -120,9 +124,7 @@ for theme in ('gray-theme', 'authentic-theme'):
                 req = urllib.request.Request(
                     base + path,
                     data=data,
-                    headers={
-                        'Referer': base + '/server-manager/pro/license.cgi'
-                    },
+                    headers={'Referer': base + page_path},
                 )
                 try:
                     response = opener.open(req, timeout=35)
@@ -142,15 +144,34 @@ for theme in ('gray-theme', 'authentic-theme'):
                 '/session_login.cgi',
                 {'user': user, 'pass': password, 'page': '/'},
             )
-            page = request('/server-manager/pro/license.cgi')
+            page = request(page_path)
             if mode == 'create-other':
                 # Users without module access must see neither controls
                 # nor status.
                 assert (
                     'name="license_key"' not in page
                     and 'License details' not in page
+                    and 'cloudmin-overview' not in page
                 )
                 print(theme + ': unrelated module user refused')
+                continue
+            status = controller(user, {'action': 'license'})['result']
+            assert status['edition'] == ('Pro' if pro else 'GPL')
+            assert 'key' not in status and 'license_key' not in status
+            denied = controller(
+                user, {'action': 'check_license', 'token': 'invalid'}
+            )
+            if not pro:
+                # GPL has no license page. Its overview must work without one.
+                assert status['state'] == 'gpl' and status['allowed']
+                assert 'cloudmin-overview' in page
+                assert 'pro/license.cgi' not in page
+                assert 'license_key' not in Inputs(page).values
+                reason = (
+                    'read-only' if mode == 'create-readonly' else 'Cloudmin Pro'
+                )
+                assert reason in denied['error']
+                print(f'{theme}: {mode} GPL overview and license checks passed')
                 continue
             # Both administrator roles share one table without
             # duplicate navigation.
@@ -168,14 +189,7 @@ for theme in ('gray-theme', 'authentic-theme'):
                 'Obsolete server message is visible'
             )
             assert 'host overview' in page, 'Footer destination is missing'
-            status = json.loads(
-                request('/server-manager/api.cgi?action=license')
-            )['result']
-            if (
-                mode == 'create'
-                and status['edition'] == 'Pro'
-                and status['state'] != 'missing'
-            ):
+            if mode == 'create' and status['state'] != 'missing':
                 # Review real credentials but never confirm their removal here.
                 assert 'Deregister License' in page, (
                     'Deregister button is missing'
@@ -207,11 +221,9 @@ for theme in ('gray-theme', 'authentic-theme'):
                     unchanged['license_key']
                     == Inputs(page).values['license_key']
                 ), 'Review changed the license'
-                refused = json.loads(
-                    request(
-                        '/server-manager/api.cgi',
-                        {'action': 'deregister_license', 'token': token},
-                    )
+                refused = controller(
+                    user,
+                    {'action': 'deregister_license', 'token': token},
                 )
                 assert 'Confirm license deregistration' in refused['error'], (
                     'API removed a license without confirmation'
@@ -242,9 +254,8 @@ for theme in ('gray-theme', 'authentic-theme'):
                         'name=\"recheck\"' not in page
                         and "name='recheck'" not in page
                     )
-            assert 'key' not in status and 'license_key' not in status
             fields = Inputs(page).values
-            if mode == 'create' and status['edition'] == 'Pro':
+            if mode == 'create':
                 # Only editable Pro views may reveal the saved license key.
                 assert 'license_key' in fields, 'License key field is missing'
                 if status['state'] != 'missing':
@@ -252,35 +263,22 @@ for theme in ('gray-theme', 'authentic-theme'):
                     # text field.
                     assert fields['license_key'], 'Saved license key is missing'
             else:
-                # Neither read-only nor GPL views expose a credential field.
+                # A read-only view must never expose a credential field.
                 assert 'license_key' not in fields, (
                     'Unexpected license key field'
                 )
-            # Both the API and form must reject GET changes before doing
-            # any work.
-            bad_get = json.loads(
-                request('/server-manager/api.cgi?action=check_license')
-            )
-            assert 'Use POST' in bad_get['error'], (
-                'License API accepts GET mutations'
-            )
+            # The license form must reject GET changes.
             form_get = request(
                 '/server-manager/pro/update_license.cgi?action=check_license'
             )
             assert 'Use POST' in form_get, 'License form accepts GET mutations'
-            denied = json.loads(
-                request(
-                    '/server-manager/api.cgi',
-                    {'action': 'check_license', 'token': 'invalid'},
-                )
-            )
             if mode == 'create-readonly':
                 # Read-only enforcement precedes token validation.
                 assert 'license_key' not in fields, (
                     'Read-only page offers credential editing'
                 )
                 assert 'read-only' in denied['error']
-            elif status['edition'] == 'Pro':
+            else:
                 # Writable Pro sessions still need valid signed tokens
                 # and input.
                 assert 'form has expired' in denied['error']
@@ -332,11 +330,9 @@ for theme in ('gray-theme', 'authentic-theme'):
                 if not status['allowed']:
                     # Licensing gates mutations without hiding
                     # ordinary controls.
-                    blocked = json.loads(
-                        request(
-                            '/server-manager/api.cgi',
-                            {'action': 'create', 'token': fields['token']},
-                        )
+                    blocked = controller(
+                        user,
+                        {'action': 'create', 'token': fields['token']},
                     )
                     assert 'License Manager' in blocked['error']
                     assert (
@@ -371,9 +367,7 @@ for theme in ('gray-theme', 'authentic-theme'):
                     assert attempt.get('attempt'), (
                         'License blocked submission preparation'
                     )
-                    guests = json.loads(
-                        request('/server-manager/api.cgi?action=machines')
-                    )['result']
+                    guests = controller(user, {'action': 'machines'})['result']
                     if guests:
                         # Open a real guest's form when the test host has one.
                         guest_id = guests[0]['id']
@@ -471,10 +465,7 @@ for theme in ('gray-theme', 'authentic-theme'):
                         theme
                         + ': controls visible, preparation allowed, saves use error pages'
                     )
-            else:
-                # GPL retains its edition refusal rather than a Pro token error.
-                assert 'Cloudmin Pro' in denied['error']
-            if args.browser and mode == 'create' and status['edition'] == 'Pro':
+            if args.browser and mode == 'create':
                 # Browser checks must leave the host's saved
                 # credentials unchanged.
                 from license_browser import check_license_browser

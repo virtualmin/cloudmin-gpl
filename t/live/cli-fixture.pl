@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# cli-fixture.pl name username Remove only finished CLI fixture journals after
+# cli-fixture.pl name username [api-job ...] Remove finished journals after
 # the fixture guest was deleted.
 use strict;
 use warnings;
@@ -15,7 +15,8 @@ $0 = abs_path('./api.pl');
 }
 require './server-manager-lib.pl';
 # A paired random machine/account name confines cleanup to one fixture run.
-my ($name, $username) = @ARGV;
+my ($name, $username, @api_jobs) = @ARGV;
+my %submitted = map { $_ => 1 } @api_jobs;
 die "Invalid fixture identity\n"
 	unless ($name || '') =~ /\Acloudmin-cli-check-([a-f0-9]{8})\z/ &&
 	($username || '') eq 'cmcli'.$1;
@@ -30,9 +31,11 @@ foreach my $row (@$rows) {
 	my $record = convert_from_json($row->[0]);
 	# Ignore every job whose requested machine name is outside this fixture.
 	next unless ($record->{request}->{name} || '') eq $name;
-	# Keep live workers and pending cleanup records for explicit recovery.
+	# Only include API jobs submitted by this test for this exact guest.
+	my $fixture = $submitted{$record->{id}} &&
+		$record->{owner} =~ m{\Aapi-check-[a-f0-9]{16}/[a-f0-9]{32}\z};
 	die "Unfinished or unrelated fixture job\n"
-		unless $record->{owner} eq 'root' &&
+		unless ($record->{owner} eq 'root' || $fixture) &&
 		$record->{state} =~ /\A(?:complete|failed|cancelled)\z/ &&
 		!$record->{cleanup_pending} && !$jobs->busy($record->{id});
 	# Check fixture-created volumes, leaving shared source images alone.

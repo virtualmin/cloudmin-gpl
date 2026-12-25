@@ -594,9 +594,9 @@ foreach my $kind (qw(template plan)) {
 	delete(@settings{qw(image install_source),
 			 Cloudmin::Software::fields()})
 		if (($mode || '') eq 'clone');
-	# Keep inherited guest setup out of ISO creation requests.
+	# Skip inherited guest setup for ISO installs, including ISO templates.
 	delete(@settings{Cloudmin::Software::fields()})
-		if (($input->{'install_source'} || '') eq 'iso');
+		if (($input->{'install_source'} // $settings{'install_source'} // '') eq 'iso');
 	@values{keys %settings} = values %settings;
 	}
 # Infer the source from an explicit body or path only when mode is omitted.

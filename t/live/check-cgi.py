@@ -17,6 +17,8 @@ import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
 
+from api_auth import ApiAuth
+
 # Account and configuration changes belong on the disposable Linux VM.
 if platform.system() != 'Linux' or os.geteuid() != 0:
     raise SystemExit('Run only on a disposable Linux VM as root')
@@ -93,6 +95,7 @@ def login(readonly=False):
     created = True
     time.sleep(1)
     opener = session()
+    opener.add_handler(ApiAuth('cloudmin-ui-check', password))
     request('/session_login.cgi')
     request(
         '/session_login.cgi',
@@ -200,7 +203,11 @@ try:
         '/server-manager/machine_jobs.cgi', {'action': 'invalid'}
     )
     rejected = json.loads(request('/server-manager/api.cgi?action=create'))
-    assert 'POST' in rejected['error']
+    assert 'Only dedicated API accounts' in rejected['error']
+    rejected = json.loads(
+        request('/server-manager/api.cgi', {'action': 'options'})
+    )
+    assert 'Only dedicated API accounts' in rejected['error']
     endpoints = (
         'image.cgi',
         'setup_image.cgi',
@@ -209,7 +216,6 @@ try:
         'delete_images.cgi',
         'setup_machine.cgi',
         'clone_machine.cgi',
-        'api.cgi',
     )
     for endpoint in endpoints:
         for token in ('', 'invalid'):
@@ -229,7 +235,7 @@ try:
             assert 'This form has expired' in page, (
                 endpoint + ' did not reject the token'
             )
-    print('GET changes and missing or invalid form tokens are rejected: PASS')
+    print('Ordinary Webmin logins cannot use the API and invalid form tokens are rejected: PASS')
 
     # A valid form must still reach the backend and survive a normal redirect.
     fields = Inputs(

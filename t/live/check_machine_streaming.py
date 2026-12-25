@@ -3,7 +3,6 @@
 
 import http.cookiejar
 from html.parser import HTMLParser
-import json
 import os
 from pathlib import Path
 import secrets
@@ -14,6 +13,8 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+
+from ui_controller import ui_result
 
 # This fixture creates host accounts and VMs only on the Linux test machine.
 if sys.platform != 'linux' or os.geteuid() != 0:
@@ -71,17 +72,10 @@ def request(path, fields=None, stream=False):
         return response.read().decode()
 
 
-# api(action, [fields]) retains the production ACL and token checks.
+# api(action, [fields]) runs the UI controller as the fixture Webmin user
+# and returns its result, failing on an error.
 def api(action, fields=None):
-    result = json.loads(
-        request(
-            '/server-manager/api.cgi'
-            + ('?action=' + action if fields is None else ''),
-            None if fields is None else dict(fields, action=action),
-        )
-    )
-    assert 'result' in result, result.get('error', 'Missing API result')
-    return result['result']
+    return ui_result(user, action, fields)
 
 
 # wait_job(id) bounds fixture work and preserves its useful failure message.

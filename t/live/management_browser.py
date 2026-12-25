@@ -422,15 +422,16 @@ def edit_guest(
             if action in ('force_off', 'details_force_off'):
                 # Exercise the escape from pending shutdown, and allow
                 # paused guests.
-                wait(
-                    'document.querySelector("[data-vm-active] .ui_action")?.getClientRects().length > 0'
+                trigger = (
+                    'document.querySelector("#vm-more-actions-menu summary")'
                     if details_action
-                    else 'document.querySelector("#vm-shutdown-form .ui_submit")?.getClientRects().length > 0'
+                    else 'document.querySelector("#vm-shutdown-form .ui_submit")'
                 )
+                wait(trigger + '?.getClientRects().length > 0')
                 wait(
                     'document.querySelector("#cloudmin-vm-status")?.dataset.statusConnected === "1"'
                 )
-                # Details expose force-off beside the live power controls.
+                # Details expose force-off in the More actions menu.
                 if details_action:
                     # Exercise pending shutdown only for a running guest, not a
                     # paused one.
@@ -444,21 +445,20 @@ def edit_guest(
                             'document.querySelector("#cloudmin-vm-status")?.dataset.vmShutdownRequested === "1"'
                         )
                     force = (
-                        'document.querySelector("[data-vm-active] .ui_action")'
+                        'document.querySelector(\'#vm-more-actions-menu '
+                        'a[data-vm-active][href*="force_off=1"]\')'
                     )
                 # The editor has its own shutdown form and
                 # emergency-stop control.
                 else:
-                    evaluate(
-                        'document.querySelector("#vm-shutdown-form .ui_submit").click()'
-                    )
-                    wait(
-                        'document.querySelector("#vm-shutdown-form .ui_submit")?.disabled'
-                    )
+                    evaluate(trigger + '.click()')
+                    wait(trigger + '?.disabled')
                     force = 'document.querySelector("#vm-force-off-review-form .ui_submit")'
                 confirm = 'document.querySelector("#vm-force-off-form")'
                 # Return without submitting, then reopen and confirm.
                 for cancel in (True, False):
+                    if details_action:
+                        evaluate(trigger + '.click()')
                     wait('(' + force + ')?.getClientRects().length > 0')
                     evaluate('(' + force + ').click()')
                     wait(confirm)
@@ -494,7 +494,7 @@ def edit_guest(
                             '!('
                             + confirm
                             + ') && ('
-                            + force
+                            + trigger
                             + ')?.getClientRects().length > 0'
                         )
                         on_confirmation()
@@ -520,9 +520,7 @@ def edit_guest(
                     wait(
                         'document.querySelector("[data-vm-start] .ui_action")?.getClientRects().length > 0'
                     )
-                    assert evaluate(
-                        'document.querySelector("[data-vm-active]").hidden'
-                    )
+                    assert evaluate(force + '?.hidden')
                 # The editor returns to editable settings after
                 # force-off completes.
                 else:
@@ -567,11 +565,11 @@ def edit_guest(
                     '''(group => {
                     const state = document.querySelector('[data-vm-field="power"]').getBoundingClientRect();
                     const first = document.querySelector(group+' .ui_action').getBoundingClientRect();
-                    const buttons = Array.from(document.querySelectorAll('[data-vm-running] .ui_action, [data-vm-active] .ui_action'))
+                    const buttons = Array.from(document.querySelectorAll(group+' .ui_action, #vm-more-actions-menu summary'))
                         .filter(button => button.getClientRects().length).map(button => {
                             const rect = button.getBoundingClientRect();
                             return { tag: button.tagName, left: rect.left, right: rect.right, top: rect.top,
-                                decoration: getComputedStyle(button.querySelector('.ui_action_content > span')).textDecorationLine };
+                                decoration: getComputedStyle(button.querySelector('.ui_action_content > span') || button).textDecorationLine };
                         });
                     return { gap: first.left-state.right, row: Math.abs(first.top-state.top), buttons };
                 })('''
@@ -581,20 +579,18 @@ def edit_guest(
                 assert 0 < positions['gap'] < 40 and positions['row'] < 10, (
                     positions
                 )
-                for button in positions['buttons']:
-                    assert (
-                        button['tag'] == 'BUTTON'
-                        and button['decoration'] == 'none'
-                    ), positions
-                # Compare all gaps when reboot, shutdown and force-off
-                # are visible.
-                if len(positions['buttons']) == 3:
-                    reboot, shutdown, force_off = positions['buttons']
-                    assert abs(reboot['top'] - force_off['top']) < 1, positions
+                buttons = positions['buttons']
+                count = 1 if details_action == 'start' else 2
+                assert [b['tag'] for b in buttons] == ['BUTTON'] * count + ['SUMMARY'], positions
+                assert all(b['decoration'] == 'none' for b in buttons), positions
+                # The menu should sit beside the primary power buttons.
+                if count == 2:
+                    reboot, shutdown, more = buttons
+                    assert abs(reboot['top'] - more['top']) < 1, positions
                     assert (
                         abs(
                             (shutdown['left'] - reboot['right'])
-                            - (force_off['left'] - shutdown['right'])
+                            - (more['left'] - shutdown['right'])
                         )
                         < 1
                     ), positions

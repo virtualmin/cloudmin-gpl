@@ -30,13 +30,11 @@ return bless { admin => !defined($acl->{'admin'}) || $acl->{'admin'} eq '1',
 sub allows
 {
 my ($self, $action, $id) = @_;
-# Host inventory and host changes have separate read-only rules.
-return $self->{'admin'} ? 1 : 0 if ($action eq 'host');
-# Recovery finishes already accepted work and retains normal administrator ACLs.
-return $self->{'admin'} && !$self->{'readonly'} ? 1 : 0
-	if ($action eq 'recover');
-return $self->{'admin'} && !$self->{'readonly'} ? 1 : 0
-	if ($action eq 'manage');
+# host_command is set only after authorizing a host-wide API action.
+my $host = $self->{'admin'} || $self->{'host_command'};
+return $host ? 1 : 0 if ($action eq 'host');
+return $host && !$self->{'readonly'} ? 1 : 0
+	if ($action eq 'recover' || $action eq 'manage');
 # Unknown actions are denied for everyone, including administrators.
 return 0 if ($action !~ /\A(?:view|power|force|console|terminal|password)\z/);
 # Each delegated operation requires an assignment, regardless of its grant.

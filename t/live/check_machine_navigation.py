@@ -19,6 +19,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from ui_controller import api
+
 # Account setup belongs on the disposable guest, never the workstation.
 if platform.system() != 'Linux' or os.geteuid() != 0:
     raise SystemExit('Run only on a disposable Linux VM as root')
@@ -91,18 +93,6 @@ def request(path, fields=None):
         page = response.read().decode('utf-8')
         assert 'Error - Perl execution failed' not in page, path + ' crashed'
         return page
-
-
-# api(action, [fields])
-def api(action, fields=None):
-    """Read state or validate settings without creating a job."""
-    result = json.loads(
-        request('/server-manager/api.cgi?action=' + action)
-        if fields is None
-        else request('/server-manager/api.cgi', dict(fields, action=action))
-    )
-    assert 'result' in result, result.get('error', 'API failed')
-    return result['result']
 
 
 created = False

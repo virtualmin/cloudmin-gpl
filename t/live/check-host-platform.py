@@ -141,18 +141,18 @@ def create(kind, image):
         pool=pool['id'],
         network=net['key'],
         cpus=2,
-        memory_mib=1024,
-        disk_gib=12,
+        memory=1024,
+        disk=12,
         username='vmfixture',
-        ssh_keys=(work / 'identity.pub').read_text(),
+        **{'ssh-key': (work / 'identity.pub').read_text()},
         start=1,
         autostart=int(kind == 'nat'),
-        address_mode='dhcp',
+        **{'address-mode': 'dhcp'},
         token=options['token'],
     )
     # The private bridge has no DHCP server; give its guest a fixture address.
     if kind == 'bridge':
-        fields.update(address_mode='static', ipv4='192.0.2.2/24')
+        fields.update({'address-mode': 'static', 'ipv4': '192.0.2.2/24'})
     job = api('create', fields)
     guest = dict(job=job['id'], kind=kind)
     # Save the static address before waiting for SSH or resuming cleanup.

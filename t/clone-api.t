@@ -11,6 +11,7 @@ our $module_var_directory = tempdir(CLEANUP => 1);
 our ($remote_user, %access);
 $remote_user = 'fixture';
 require "$module_root_directory/cloudmin-lib.pl";
+require "$module_root_directory/lib/Cloudmin/CLI.pm";
 {
 	package CloneAPIJobs;
 
@@ -139,5 +140,20 @@ my $readonly = 0;
 	run_vm_job($first->{'id'});
 	is($service->{'ran'}, $first->{'id'},
 	   'worker dispatch uses the recorded clone operation');
+	# A deleted plan cannot change an accepted clone.
+	local *main::require_cloudmin_license = sub {};
+	local $main::api_account = { api_id => 'a' x 32, api_actions => 'clone',
+		api_all_vms => 1, api_plans => '*' };
+	my $plan = 'b' x 32;
+	local *main::api_account_presets = sub { +{ entries => [ { id => $plan } ] } };
+	my %clone = ( id => 'source', 'new-name' => 'copy', token => 'token',
+		      'auth-type' => 'keys', 'ssh-key' => 'fixture', revision => 'rev',
+		      plan => $plan, attempt => 'c' x 32 );
+	my $accepted = call_vm_api(1, 'clone', { %clone });
+	local *main::api_account_presets = sub { +{ entries => [] } };
+	my $retry = eval { call_vm_api(1, 'clone', { %clone }) };
+	is($retry->{'id'}, $accepted->{'id'}, 'API clone retry keeps its original plan');
+	eval { call_vm_api(1, 'clone', { %clone, attempt => 'd' x 32 }) };
+	like($@, qr/allowed plan/, 'a new clone cannot use the deleted plan');
 	}
 done_testing();

@@ -22,6 +22,8 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
+from ui_controller import api, controller
+
 # Guest creation and storage edits belong on the authorized Linux host.
 if sys.platform != 'linux' or os.getuid() != 0:
     raise SystemExit('Run on an authorized Linux test host as root')
@@ -106,22 +108,12 @@ def cli(action, fields=None):
     )['result']
 
 
-# request(path, [fields], [json_body]) uses a fixture Webmin HTTPS session.
-def request(path, fields=None, json_body=False):
-    data = None
+def request(path, fields=None):
+    # Send form data only for POST requests.
     headers = {'Referer': base + '/server-manager/index.cgi'}
-    # Encode POST bodies explicitly; GET requests carry no body.
+    data = None
     if fields is not None:
-        data = (
-            json.dumps(fields)
-            if json_body
-            else urllib.parse.urlencode(fields, doseq=True)
-        ).encode()
-        headers['Content-Type'] = (
-            'application/json'
-            if json_body
-            else 'application/x-www-form-urlencoded'
-        )
+        data = urllib.parse.urlencode(fields, doseq=True).encode()
     return (
         opener.open(
             urllib.request.Request(base + path, data=data, headers=headers),
@@ -130,15 +122,6 @@ def request(path, fields=None, json_body=False):
         .read()
         .decode()
     )
-
-
-# api(action, fields) validates the public HTTPS result envelope.
-def api(action, fields):
-    body = json.loads(
-        request('/server-manager/api.cgi', {'action': action, **fields}, True)
-    )
-    assert 'result' in body, body.get('error')
-    return body['result']
 
 
 # wait(job) waits for a durable job and reports only its public error.
@@ -154,8 +137,8 @@ def wait(job):
     raise AssertionError('Job did not finish')
 
 
-# wait_http(job) follows jobs owned by the fixture Webmin account.
-def wait_http(job):
+# wait_ui(job) follows jobs owned by the fixture Webmin account.
+def wait_ui(job):
     deadline = time.monotonic() + 240
     while time.monotonic() < deadline:
         current = api('status', {'job': job['id']})
@@ -164,7 +147,7 @@ def wait_http(job):
             assert current['state'] == 'complete', current.get('error', current)
             return current
         time.sleep(.25)
-    raise AssertionError('HTTP job did not finish')
+    raise AssertionError('Controller job did not finish')
 
 
 # settings() obtains a fresh configuration revision for this test's guest.
@@ -182,7 +165,7 @@ def change(action, fields):
         **fields,
     }
     job = api(action, data)
-    result = wait_http(job)
+    result = wait_ui(job)
     # Identical submissions return the same job, even when the VM was deleted.
     assert api(action, data)['id'] == job['id']
     return result
@@ -413,7 +396,7 @@ with tempfile.TemporaryDirectory(prefix='cloudmin-management-') as directory:
                 'autostart': 0,
             },
         )
-        finished = wait_http(creation)
+        finished = wait_ui(creation)
         uuid = finished['uuid']
         initial = settings()
         assert [
@@ -526,19 +509,16 @@ with tempfile.TemporaryDirectory(prefix='cloudmin-management-') as directory:
         assert settings()['revision'] == initial['revision']
 
         # Failed authentication, stale revisions and shrinking must not mutate.
-        bad = json.loads(
-            request(
-                '/server-manager/api.cgi',
-                {
-                    'action': 'update',
-                    'id': uuid,
-                    'revision': initial['revision'],
-                    'token': 'bad',
-                    'cpus': 2,
-                    'memory_mib': 1024,
-                },
-                True,
-            )
+        bad = controller(
+            'cloudmin-ui-check',
+            {
+                'action': 'update',
+                'id': uuid,
+                'revision': initial['revision'],
+                'token': 'bad',
+                'cpus': 2,
+                'memory_mib': 1024,
+            },
         )
         assert 'error' in bad
         change(
@@ -555,19 +535,16 @@ with tempfile.TemporaryDirectory(prefix='cloudmin-management-') as directory:
         )
         now = settings()
         assert now['cpus'] == 2 and now['memory_mib'] == 1024
-        bad = json.loads(
-            request(
-                '/server-manager/api.cgi',
-                {
-                    'action': 'update',
-                    'id': uuid,
-                    'revision': initial['revision'],
-                    'token': api('options', {})['token'],
-                    'cpus': 1,
-                    'memory_mib': 768,
-                },
-                True,
-            )
+        bad = controller(
+            'cloudmin-ui-check',
+            {
+                'action': 'update',
+                'id': uuid,
+                'revision': initial['revision'],
+                'token': api('options', {})['token'],
+                'cpus': 1,
+                'memory_mib': 768,
+            },
         )
         assert 'configuration changed' in bad['error']
         secure_xml = run(
@@ -639,7 +616,7 @@ with tempfile.TemporaryDirectory(prefix='cloudmin-management-') as directory:
                 action='attach_disk',
                 disk_choice=choice['pool'] + ':' + choice['name'],
             )
-        # Reattach the selected existing volume through the API-only path.
+        # Reattach the selected existing volume through the controller.
         else:
             change(
                 'attach_disk',
@@ -1046,7 +1023,7 @@ with tempfile.TemporaryDirectory(prefix='cloudmin-management-') as directory:
             # The editor's separate shutdown form must not submit
             # resource edits.
             edit_guest(cookies, uuid, action='shutdown')
-        # The API-only run requests the same clean shutdown.
+        # The controller run requests the same clean shutdown.
         else:
             api('shutdown', {'id': uuid, 'token': api('options', {})['token']})
         stopped()
@@ -1151,19 +1128,16 @@ with tempfile.TemporaryDirectory(prefix='cloudmin-management-') as directory:
         run(['virsh', 'define', str(shared_file)])
         try:
             s = settings()
-            bad = json.loads(
-                request(
-                    '/server-manager/api.cgi',
-                    {
-                        'action': 'delete',
-                        'id': uuid,
-                        'revision': s['revision'],
-                        'token': api('options', {})['token'],
-                        'confirm_name': s['name'],
-                        'disks': ['vdc'],
-                    },
-                    True,
-                )
+            bad = controller(
+                'cloudmin-ui-check',
+                {
+                    'action': 'delete',
+                    'id': uuid,
+                    'revision': s['revision'],
+                    'token': api('options', {})['token'],
+                    'confirm_name': s['name'],
+                    'disks': ['vdc'],
+                },
             )
             assert 'used by virtual machine' in bad['error']
             shared_uuid = run(['virsh', 'domuuid', shared_name]).strip()

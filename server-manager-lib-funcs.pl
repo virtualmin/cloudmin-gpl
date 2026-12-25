@@ -14,8 +14,8 @@ use List::Util qw(sum);
 use POSIX qw(uname);
 
 our (%config, %text);
-our ($cloudmin_last_error, $module_root_directory, $module_var_directory,
-     $module_config_directory, $remote_user);
+our ($api_scope, $cloudmin_last_error, $module_root_directory,
+     $module_var_directory, $module_config_directory, $remote_user);
 
 require "$module_root_directory/lib/Cloudmin/Libvirt.pm";
 require "$module_root_directory/lib/Cloudmin/SSHKeys.pm";
@@ -435,6 +435,11 @@ if (!$servers) {
 # A successful empty inventory must not retain an earlier lookup error.
 $cloudmin_last_error = undef;
 # Apply assignments here so theme and legacy callers share the same inventory.
+if ($api_scope) {
+	# Include assigned VMs and any VMs this account created.
+	# Reuse the loaded records to avoid another lookup.
+	api_include_vm($_->{'uuid'}, $_) for @$servers;
+	}
 return grep { can_access('view', $_->{'uuid'}) } @$servers;
 }
 

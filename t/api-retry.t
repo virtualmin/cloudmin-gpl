@@ -11,6 +11,7 @@ our $module_root_directory = abs_path("$Bin/..");
 our $module_var_directory = tempdir(CLEANUP => 1);
 our $remote_user = 'fixture';
 require "$module_root_directory/cloudmin-lib.pl";
+require "$module_root_directory/lib/Cloudmin/CLI.pm";
 
 {
 	package RetryImages;
@@ -22,6 +23,12 @@ require "$module_root_directory/cloudmin-lib.pl";
 	die 'Bad token' if ($_[2] ne 'fixture-token');
 	}
 	package RetryJobs;
+
+	# lock(self, resource, callback) lets the request enter immediately.
+	sub lock
+	{
+	return $_[2]->();
+	}
 
 	# get(self, id, owner) Models an already completed
 	# creation owned by this user.
@@ -99,6 +106,32 @@ require "$module_root_directory/cloudmin-lib.pl";
 		like($@, qr/Reload the page/,
 		     'changed selection requires a fresh token');
 		}
+	# A script can lose the first reply and retry after its defaults change.
+	local *main::require_cloudmin_license = sub {};
+	local $main::api_account = { api_id => 'a' x 32, api_actions => 'create',
+		api_templates => '*', api_plans => '*',
+		api_template => 'b' x 32, api_plan => 'd' x 32 };
+	my $retry = { token => $fields->{'token'}, name => $fields->{'name'} };
+	for my $request ($retry, $fields) {
+		my $job = eval { call_vm_api(1, 'create', { %$request }) };
+		is($job->{'state'}, 'complete',
+		   'API retry keeps saved presets after a default change or deletion') or diag $@;
+		}
+	eval { call_vm_api(1, 'create', { %$retry, plan => 'd' x 32 }) };
+	like($@, qr/Reload the page/, 'an explicit change still needs a new attempt');
+
+	# A second request can arrive before the first saves the job and
+	# consumes the reviewed password. It gets the lock only after that save.
+	my $saved = \&RetryJobs::get;
+	my $available;
+	local *RetryJobs::get = sub { $available ? $saved->(@_) : undef };
+	local *RetryJobs::lock = sub { $available = 1; return $_[2]->() };
+	my $job = eval { call_vm_api(1, 'create', { %$retry }) };
+	is($job->{'state'}, 'complete',
+	   'an overlapping retry reuses the job without preparing another VM') or diag $@;
+	$available = 0;
+	eval { call_vm_api(1, 'create', { %$retry, name => 'Other VM' }) };
+	like($@, qr/Reload the page/, 'an overlapping request cannot change the VM name');
 	}
 
 # New submissions take host-key policy from module configuration only.
@@ -132,12 +165,13 @@ require "$module_root_directory/cloudmin-lib.pl";
 	}
 	package KeySettingVMs;
 
-	# prepare(self, input, [options], [hash]) Supplies validated fixture
-	# settings while preserving the installation mode.
+	# prepare(self, input, [options], [hash]) Keeps the template's installer
+	# without probing a real host.
 	sub prepare
 	{
-	return { name => 'fixture', image => 'a' x 32, install_source =>
-							       $_[1]->{'install_source'} };
+	return { name => 'fixture', image => 'a' x 32,
+		 install_source => $_[1]->{'install_source'},
+		 software => $_[1]->{'software'} };
 	}
 	package main;
 	no warnings qw(redefine once);
@@ -167,6 +201,28 @@ require "$module_root_directory/cloudmin-lib.pl";
 		    { token => 'fixture-token', install_source => 'iso' });
 	is($saved->{'host_ssh_key'}, 0,
 	   'installer never enables managed host access');
+	{
+		# Use the account's default Pro template and the remote field names.
+		my $store = Cloudmin::Presets->new(directory => $module_var_directory,
+			access => sub {});
+		local *main::get_presets = sub { $store };
+		local *main::require_cloudmin_license = sub {};
+		local $main::api_account = { api_id => 'b' x 32, api_actions => 'create',
+			api_templates => '*', api_plans => '*',
+			api_template => sprintf('%032x', 3), api_plan => Cloudmin::Presets::default_id() };
+		my %vm = ( token => 'fixture-token', name => 'pro.example.test' );
+		$saved = undef;
+		eval { call_vm_api(1, 'create', { %vm }) };
+		like($@, qr/Enter the Virtualmin Pro serial number and license key/,
+		     'a Pro creation without a license reports the missing fields');
+		ok(!$saved, 'no job was queued');
+		my $job = call_vm_api(1, 'create', { %vm,
+			'serial-number' => '123', 'license-key' => 'fixture-key' });
+		is_deeply([ @$saved{qw(virtualmin_serial virtualmin_key)} ],
+			  [ '123', 'fixture-key' ], 'the corrected request supplies the installer license');
+		ok(!exists($job->{'virtualmin_serial'}) && !exists($job->{'virtualmin_key'}),
+		   'the public job omits the license');
+		}
 	# Non-root creators must not inherit stored host logins from shared
 	# templates. prepare(self, input, [options], [password_hash]) enables
 	# template registration.

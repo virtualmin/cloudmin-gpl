@@ -1,5 +1,7 @@
 use strict;
 use warnings;
+# MiniServ loads the CGI and its configuration in the module package.
+package server_manager;
 use FindBin qw($Bin);
 use lib "$Bin/lib";
 use CloudminTest;
@@ -18,6 +20,11 @@ require "$module_root_directory/cloudmin-statistics-lib.pl";
 my $one = '11111111-1111-4111-8111-111111111111';
 my $two = '22222222-2222-4222-8222-222222222222';
 my $template = Cloudmin::Presets::default_id();
+# Bundled presets also exist in an empty directory. Use a saved template
+# to verify that inventory reads the module's saved presets.
+my $store = Cloudmin::Presets->new(directory => $module_config_directory,
+	access => sub {}, lock => sub { 1 }, unlock => sub {}, log => sub {});
+my $custom = $store->save('template', { name => 'Lab', settings => {} });
 my @servers = (
 	{ id => $one, uuid => $one, name => 'alpha', state => 'running',
 	  active => 1, vcpus => 2, memory_kib => 2097152,
@@ -28,7 +35,7 @@ my @servers = (
 	  active =>
 		  0, vcpus => 1, memory_kib => 1048576,
 	  autostart => 0, disk_targets => [ 'vda' ], addresses => [ ],
-	  cloudmin => { } },
+	  cloudmin => { template => $custom->{'id'} } },
 );
 my @probed;
 {
@@ -63,31 +70,31 @@ my @probed;
 {
 	no warnings qw(redefine once);
 	# list_managed_servers_sorted() returns the fixture in inventory order.
-	local *main::list_managed_servers_sorted = sub { @servers };
+	local *server_manager::list_managed_servers_sorted = sub { @servers };
 	# Statistics reads use the collector, never a new
 	# libvirt sample per request.
-	local *main::get_libvirt =
+	local *server_manager::get_libvirt =
 		sub { die "Inventory API must not resample libvirt\n" };
-	local *main::statistics_latest = sub { return { vms => { map {
+	local *server_manager::statistics_latest = sub { return { vms => { map {
 		$_->{uuid} => { resources => {
 			disk_capacity_bytes => 25 * 1024**3 } }
 		} @servers } }; };
 	# get_vm_jobs() supplies a private creation record to
 	# test public filtering.
-	local *main::get_vm_jobs = sub { bless { }, 'MachinesAPIJobs' };
+	local *server_manager::get_vm_jobs = sub { bless { }, 'MachinesAPIJobs' };
 	# get_vm_service() fails if inventory tries to load
 	# the creation service.
-	local *main::get_vm_service =
+	local *server_manager::get_vm_service =
 		sub { die "Machine reads must not open the creation service\n" };
 	# get_server_addresses(server) records probes and
 	# returns a test address.
-	local *main::get_server_addresses =
+	local *server_manager::get_server_addresses =
 		sub { push(@probed, $_[0]->{uuid}); return $_[0]->{active}
 			? ('192.0.2.1')
 			: (); };
 	# is_readonly_mode() makes inventory run under
 	# read-only access throughout.
-	local *main::is_readonly_mode = sub { 1 };
+	local *server_manager::is_readonly_mode = sub { 1 };
 	# Host administrators receive both summaries, but no
 	# private request fields.
 	%access = ( admin => 1 );
@@ -115,10 +122,24 @@ my @probed;
 	       qr/secret|license|request|password/,
 	       'private metadata is excluded');
 	# Both exact names and UUIDs select one object rather than an array.
-	is(call_vm_api(1, 'machines', { id => 'alpha' })->{id}, $one,
-	   'name resolves to UUID');
+	is(call_vm_api(1, 'machines', { name => 'alpha' })->{id}, $one,
+	   'explicit name resolves to UUID');
+	eval { call_vm_api(1, 'machines', { id => 'alpha' }) };
+	is($@, "Virtual machine not found\n", 'id matches only UUIDs');
 	is(call_vm_api(1, 'machines', { id => $two })->{name}, 'beta',
 	   'UUID resolves to name');
+	is_deeply(call_vm_api(1, 'machines', { name => [qw(missing beta)],
+		state => 'stopped' }), [$rows->[1]], 'repeated names and state combine');
+	is_deeply(call_vm_api(1, 'machines', { id => [$one, $two],
+		template => $template, plan => 'Default Plan' }), [$rows->[0]],
+		'filters accept preset IDs and names');
+	is($rows->[1]->{template}, 'Lab', 'custom template name from saved configuration');
+	is_deeply(call_vm_api(1, 'machines', { template => $custom->{'id'} }),
+		  [ $rows->[1] ], 'a saved template ID matches its guest');
+	is_deeply(call_vm_api(1, 'machines', { state => 'paused' }), [],
+		'empty filter result is an array');
+	is_deeply(call_vm_api(1, 'machines', { id => $one, name => 'beta' }), [],
+		'combined selectors must match the same guest');
 	# Delegation must filter before probing, including
 	# address and preset reads.
 	%access = ( admin => 0, vms => $one );
@@ -158,14 +179,14 @@ my @probed;
 	no warnings qw(redefine once);
 	# list_managed_servers_sorted() supplies duplicate
 	# names to test ambiguity.
-	local *main::list_managed_servers_sorted =
+	local *server_manager::list_managed_servers_sorted =
 		sub { ( { %{$servers[0]}, name => 'duplicate' },
 			{ %{$servers[1]}, name => 'duplicate' } ) };
 	# is_readonly_mode() removes read-only policy as a
 	# possible failure cause.
-	local *main::is_readonly_mode = sub { 0 };
+	local *server_manager::is_readonly_mode = sub { 0 };
 	%access = ( admin => 1 );
-	ok(!eval { call_vm_api(1, 'machines', { id => 'duplicate' }); 1 },
+	ok(!eval { call_vm_api(1, 'machines', { name => 'duplicate' }); 1 },
 	   'ambiguous names refused');
 	like($@, qr/Ambiguous/, 'ambiguity asks for UUID');
 	}

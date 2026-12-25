@@ -8,7 +8,6 @@ sessions must stay closed so they cannot restart the collector during the test.
 
 import hashlib
 import http.cookiejar
-from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -27,6 +26,8 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 
+from ui_controller import PageFields, controller
+
 import libvirt
 import websocket
 
@@ -43,75 +44,6 @@ users, sockets, moved = [], [], []
 fixture = None
 backup = None
 conn = libvirt.open('qemu:///system')
-
-
-class PageFields(HTMLParser):
-    """
-    Find action tokens in forms and JSON, including embedded row templates.
-    """
-
-    # __init__(self, html) collects fields from a response.
-    def __init__(self, html):
-        super().__init__()
-        self.tokens = []
-        self.embedded_tokens = []
-        self.json_script = None
-        self.feed(html)
-
-    # json_tokens(value) walks JSON fields and HTML used by live page updates.
-    @staticmethod
-    def json_tokens(value):
-        if isinstance(value, dict):
-            # Tokens may be direct properties or nested inside configuration.
-            return [v for k, v in value.items() if k == 'token'] + [
-                token
-                for v in value.values()
-                for token in PageFields.json_tokens(v)
-            ]
-        # Walk nested arrays as well as objects when finding embedded forms.
-        if isinstance(value, list):
-            return [token for v in value for token in PageFields.json_tokens(v)]
-        if isinstance(value, str) and '<' in value:
-            # Overview state templates contain escaped forms inside
-            # JSON strings.
-            return PageFields(value).tokens
-        return []
-
-    # handle_starttag(self, tag, attrs) reads forms and decoded data attributes.
-    def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
-        # Include ordinary hidden form tokens in the submission checks.
-        if tag == 'input' and attrs.get('name') == 'token':
-            self.tokens.append(attrs.get('value', ''))
-        for key, value in attrs.items():
-            if key.startswith('data-') and value:
-                # Non-JSON attributes carry labels, IDs and endpoints.
-                if value.lstrip().startswith(('{', '[')):
-                    found = self.json_tokens(json.loads(value))
-                    self.embedded_tokens.extend(found)
-                    self.tokens.extend(found)
-                # A plain data-token attribute does not need JSON decoding.
-                elif key == 'data-token':
-                    self.embedded_tokens.append(value)
-                    self.tokens.append(value)
-        # Collect inert JSON scripts for a separate token scan.
-        if tag == 'script' and attrs.get('type') == 'application/json':
-            self.json_script = ''
-
-    # handle_data(self, value) accumulates a JSON script without executing it.
-    def handle_data(self, value):
-        # Keep script fragments together until the closing tag arrives.
-        if self.json_script is not None:
-            self.json_script += value
-
-    # handle_endtag(self, tag) checks complete JSON script contents.
-    def handle_endtag(self, tag):
-        # Inspect complete JSON so split text callbacks cannot hide tokens.
-        if tag == 'script' and self.json_script is not None:
-            found = self.json_tokens(json.loads(self.json_script))
-            self.embedded_tokens.extend(found)
-            self.tokens.extend(found)
-            self.json_script = None
 
 
 # login(name, mode) creates a temporary account; secrets stay in this process.
@@ -158,6 +90,7 @@ def login(name, mode):
         {'user': name, 'pass': password},
         {'Cookie': 'testing=1'},
     )
+    page.user = name
     return page, jar
 
 
@@ -277,18 +210,21 @@ try:
             path.rename(backup / name)
         moved.append(name)
 
-    # A diskless paused guest tests live balloon setup without booting an OS.
+    # The statistics service enables reporting on guests with no interval.
+    # Give this guest its own interval so viewer checks are independent of it.
     identity = str(uuid.uuid4())
+    period = 7
     fixture = conn.defineXML(f"""<domain type='kvm'>
       <name>cloudmin-readonly-check-{identity}</name><uuid>{identity}</uuid>
       <memory unit='MiB'>128</memory><vcpu>1</vcpu><cpu mode='host-passthrough'/>
       <os firmware='efi'><type>hvm</type></os>
       <features><acpi/></features>
-      <devices><memballoon model='virtio'><stats period='0'/></memballoon>
+      <devices><memballoon model='virtio'><stats period='{period}'/></memballoon>
       <graphics type='vnc' autoport='yes' listen='127.0.0.1'/>
       <video><model type='virtio'/></video></devices>
       </domain>""")
     fixture.createWithFlags(libvirt.VIR_DOMAIN_START_PAUSED)
+    assert balloon_period() == period, 'Fixture balloon interval was not applied'
     readonly, rojar = login('cloudmin-ui-check', 'create-readonly')
     paths = [
         'index.cgi',
@@ -321,33 +257,10 @@ try:
         assert not re.search(r'<h[1-6]\b[^>]*>\s*Error\s*</h', html), (
             path + ' returned an error page'
         )
-    # Force each polling response to rebuild its HTML, even with no bridge job.
-    for tab in ('overview', 'networks', 'bridges', 'interfaces'):
-        poll = json.loads(
-            readonly(
-                '/server-manager/networks.cgi?'
-                + urllib.parse.urlencode(
-                    {'status': 1, 'previous': 'fixture', 'tab': tab}
-                )
-            )
-        )
-        assert 'html' in poll and 'remaining' in poll, (
-            'Network poll did not rebuild HTML'
-        )
-        assert not any(PageFields(poll['html']).tokens), (
-            'Network poll issued a token'
-        )
-        unchanged = json.loads(
-            readonly(
-                '/server-manager/networks.cgi?'
-                + urllib.parse.urlencode(
-                    {'status': 1, 'previous': poll['state'], 'tab': tab}
-                )
-            )
-        )
-        assert 'html' not in unchanged, (
-            'Unchanged network poll unnecessarily rebuilt HTML'
-        )
+    # The browser reloads the tab separately. Polls expose only progress.
+    poll = json.loads(readonly('/server-manager/networks.cgi?status=1'))
+    assert set(poll) == {'state', 'remaining'}, 'Unexpected network status fields'
+    assert isinstance(poll['state'], str) and isinstance(poll['remaining'], int)
     estimate = json.loads(
         readonly('/server-manager/image-size.cgi?id=almalinux-10')
     )
@@ -357,20 +270,11 @@ try:
     assert not any((data / name).exists() for name in moved), (
         'Read-only pages created a store'
     )
-    options = json.loads(readonly('/server-manager/api.cgi?action=options'))
-    assert 'result' in options and 'token' not in options['result'], (
-        'Read-only options failed or issued a token'
-    )
-    for action in ('settings', 'snapshots', 'list'):
-        reply = json.loads(
-            readonly(
-                '/server-manager/api.cgi?'
-                + urllib.parse.urlencode({'action': action, 'id': identity})
-            )
-        )
+    for action in ('options', 'settings', 'snapshots', 'list'):
+        reply = controller(readonly.user, {'action': action, 'id': identity})
         assert 'result' in reply, action + ': ' + reply.get('error', '')
     print(
-        'PASS: fresh-store pages and API reads work without tokens or data directories',
+        'PASS: read-only pages issue no tokens and controller reads work without data directories',
         flush=True,
     )
 
@@ -383,7 +287,7 @@ try:
     assert json.loads(state_file.read_text())['pid'] == state['pid'], (
         'Duplicate collector'
     )
-    assert balloon_period() == 0, 'Read-only viewer changed balloon reporting'
+    assert balloon_period() == period, 'Read-only viewer changed balloon reporting'
     rosocket.close()
     # Waiting happens inside this bounded live test; the caller can poll
     # its log.
@@ -410,24 +314,14 @@ try:
     # recover work.
     rosocket, _ = channel(readonly, rojar)
     admin, adminjar = login('cloudmin-frame-check', 'create')
-    token = json.loads(admin('/server-manager/api.cgi?action=options'))[
-        'result'
-    ]['token']
-    # A writer's live row templates prove the scanner can detect
-    # embedded tokens.
-    assert any(
-        re.fullmatch(r'\d+\.[a-f0-9]{64}\.[a-f0-9]{64}', value or '')
-        for value in PageFields(
-            admin('/server-manager/index.cgi')
-        ).embedded_tokens
-    ), 'Token scanner missed the writer\'s embedded action forms'
+    # Use a real writer's token from the overview's embedded action forms.
+    overview = PageFields(admin('/server-manager/index.cgi'))
+    token = next((value for value in overview.embedded_tokens if value), None)
+    assert token and re.fullmatch(r'\d+\.[a-f0-9]{64}\.[a-f0-9]{64}', token), (
+        'Token scanner missed the writer\'s embedded action forms'
+    )
     adminsocket, _ = channel(admin, adminjar, delay=1)
-    deadline = time.monotonic() + 10
-    while balloon_period() != 10:
-        assert time.monotonic() < deadline, (
-            'Writable viewer no longer enables reporting'
-        )
-        time.sleep(0.2)
+    assert balloon_period() == period, 'Writable viewer changed balloon reporting'
     (data / 'vm-jobs').mkdir(exist_ok=True)
     jobid = secrets.token_hex(16)
     record = {
@@ -498,9 +392,7 @@ try:
         assert not any(
             PageFields(readonly('/server-manager/' + path)).tokens
         ), path + ' issued a token with an administrator connected'
-    status = json.loads(
-        readonly('/server-manager/api.cgi?action=status&job=' + jobid)
-    )
+    status = controller(readonly.user, {'action': 'status', 'job': jobid})
     assert status['result']['state'] == 'queued', (
         'Read-only page recovered a job'
     )
@@ -511,7 +403,10 @@ try:
         'Read-only image status is unavailable'
     )
     progress = readonly('/server-manager/setup_image.cgi?job=' + image_id)
-    assert image['error'] in progress, 'Read-only image progress is unavailable'
+    assert image_status['detail'] == image['error']
+    assert image['error'].lower() in progress.lower(), (
+        'Read-only image progress is unavailable'
+    )
     progress = readonly('/server-manager/progress.cgi?job=' + complete_id)
     assert 'edit_machine.cgi?' not in progress, (
         'Read-only progress offers the editor'
@@ -530,7 +425,6 @@ try:
         'update_interface remove_interface change_media snapshot_create snapshot_restore snapshot_delete'
     ).split()
     endpoints = {
-        'api.cgi': actions,
         'index.cgi': 'start shutdown reboot suspend resume autostart'.split(),
         'machine.cgi': 'start shutdown reboot suspend resume reset force_off power_cycle'.split(),
         'edit_machine.cgi': 'update delete delete_disk start shutdown reset_password'.split(),
@@ -551,6 +445,13 @@ try:
     }
     count = 0
     for value in ('', token):
+        for action in actions:
+            reply = controller(readonly.user, {
+                'action': action, 'id': identity, 'job': jobid,
+                'confirm': '1', 'enabled': '1', 'token': value,
+            })
+            assert 'read-only' in reply.get('error', ''), action
+            count += 1
         for endpoint, choices in endpoints.items():
             for action in choices:
                 fields = {

@@ -32,6 +32,8 @@ import urllib.parse
 import urllib.request
 import websocket
 
+from ui_controller import controller
+
 # Run only as root on Linux.
 assert sys.platform.startswith('linux') and os.geteuid() == 0
 # The module root, the account helper, the local Webmin address and
@@ -81,24 +83,6 @@ def login(user, password):
         urllib.parse.urlencode({'user': user, 'pass': password, 'page': '/'}).encode(),
         headers={'Referer': base + '/'}), timeout=30).read()
     return opener, jar
-
-
-def api(opener, values, write=False):
-    """api(opener, values, [write]) calls the installed API with real ACL checks.
-
-    write defaults to false for GET; true sends a JSON POST.
-    """
-    url = base + '/server-manager/api.cgi'
-    headers = {'Referer': base + '/server-manager/', 'Accept': 'application/json'}
-    if write:
-        # Mutations exercise the real signed POST path.
-        headers['Content-Type'] = 'application/json'
-        request = urllib.request.Request(url, json.dumps(values).encode(), headers)
-    else:
-        # Reads keep parameters in the URL, as public API clients do.
-        request = urllib.request.Request(url + '?' + urllib.parse.urlencode(values),
-                                         headers=headers)
-    return json.loads(opener.open(request, timeout=30).read())
 
 
 def browser(jar, target, guest, theme, rule_name):
@@ -561,14 +545,14 @@ def browser(jar, target, guest, theme, rule_name):
 
                 # New forms must work with either an empty
                 # or populated inventory.
-                existing = api(opener, {'action': 'notification_config'})['result']
+                existing = controller(user, {'action': 'notification_config'})['result']
                 open_rule()
                 assert evaluate('document.querySelector("input[name=enabled]").checked')
                 set_enabled(True)
                 state('saved' if existing['targets'] else 'email')
                 # A selected set must survive mode
                 # changes, saving and reopening.
-                machines = api(opener, {'action': 'machines'})['result']
+                machines = controller(user, {'action': 'machines'})['result']
                 guest_ids = [m['id'] for m in machines[:2]]
                 assert len(guest_ids) == 2, 'Two guests are needed for monitor selection checks'
                 fill('scope_mode', 'selected')
@@ -661,7 +645,7 @@ def browser(jar, target, guest, theme, rule_name):
                 submit('rules', rule_name + '-email')
                 # Verify the paired save and guest
                 # selection through the real API.
-                cfg = api(opener, {'action': 'notification_config'})['result']
+                cfg = controller(user, {'action': 'notification_config'})['result']
                 email = next(t for t in cfg['targets'] if t['name'] == rule_name + '-email-destination')
                 rule = next(r for r in cfg['rules'] if r['name'] == rule_name + '-email')
                 assert not rule['enabled'] and rule['targets'] == [email['id']]
@@ -689,7 +673,7 @@ def browser(jar, target, guest, theme, rule_name):
                 assert evaluate('[...document.querySelector("select[name=targets]").selectedOptions].map(i => i.value)') == [email['id']]
                 screenshot('rule-with-saved-destination')
                 submit('rules', rule_name + '-email')
-                cfg = api(opener, {'action': 'notification_config'})['result']
+                cfg = controller(user, {'action': 'notification_config'})['result']
                 assert len([r for r in cfg['targets'] if r['name'].startswith(rule_name + '-')]) == 1
                 assert next(r for r in cfg['rules'] if r['id'] == rule['id'])['recovery']
 
@@ -712,7 +696,7 @@ def browser(jar, target, guest, theme, rule_name):
                 submit('rules', rule_name + '-webhook')
                 # Only credential presence, never its value,
                 # may return from the API.
-                cfg = api(opener, {'action': 'notification_config'})['result']
+                cfg = controller(user, {'action': 'notification_config'})['result']
                 hook = next(t for t in cfg['targets'] if t['name'] == rule_name + '-webhook-destination')
                 rule = next(r for r in cfg['rules'] if r['name'] == rule_name + '-webhook')
                 assert not rule['enabled'] and rule['targets'] == [hook['id']]
@@ -741,7 +725,7 @@ def browser(jar, target, guest, theme, rule_name):
                 # Clearing the visible field removes the token after saving.
                 fill('secret', '')
                 submit('targets', hook['name'])
-                cfg = api(opener, {'action': 'notification_config'})['result']
+                cfg = controller(user, {'action': 'notification_config'})['result']
                 assert not next(t for t in cfg['targets'] if t['id'] == hook['id'])['has_secret'], 'Cleared token was retained'
                 click('a[href="notification_form.cgi?kind=target&object=' + hook['id'] + '"]')
                 wait('!!document.querySelector("input[value=save_notification_target]")', 'Destination edit failed')
@@ -761,7 +745,7 @@ def browser(jar, target, guest, theme, rule_name):
                 set_enabled(False)
                 screenshot('new-destination')
                 submit('targets', rule_name + '-standalone')
-                cfg = api(opener, {'action': 'notification_config'})['result']
+                cfg = controller(user, {'action': 'notification_config'})['result']
                 assert len([r for r in cfg['rules'] if r['name'].startswith(rule_name + '-')]) == 2
                 assert len([r for r in cfg['targets'] if r['name'].startswith(rule_name + '-')]) == 3
                 # A standalone destination can be enabled
@@ -773,7 +757,7 @@ def browser(jar, target, guest, theme, rule_name):
                 assert not evaluate('document.querySelector("input[name=enabled]").checked')
                 set_enabled(True)
                 submit('targets', standalone['name'])
-                cfg = api(opener, {'action': 'notification_config'})['result']
+                cfg = controller(user, {'action': 'notification_config'})['result']
                 assert next(t for t in cfg['targets'] if t['id'] == standalone['id'])['enabled']
                 # Help links must resolve to the visible field titles.
                 for suffix, title in [('send_to', 'Send to'), ('destination_name', 'Destination name'),
@@ -799,7 +783,7 @@ def browser(jar, target, guest, theme, rule_name):
                 fill('comparison', 'le')
                 submit('rules', rule['name'])
                 # The API must return the new condition, still disabled.
-                cfg = api(opener, {'action': 'notification_config'})['result']
+                cfg = controller(user, {'action': 'notification_config'})['result']
                 updated = next(r for r in cfg['rules'] if r['id'] == rule['id'])
                 assert updated['metric'] == 'filesystem_free' and updated['comparison'] == 'le'
                 assert updated['threshold'] == 10 and not updated['enabled']
@@ -812,7 +796,7 @@ def browser(jar, target, guest, theme, rule_name):
                 set_enabled(False)
                 submit('targets', standalone['name'])
                 # The API and the list hide the URL. The editor still shows it.
-                cfg = api(opener, {'action': 'notification_config'})['result']
+                cfg = controller(user, {'action': 'notification_config'})['result']
                 private = next(t for t in cfg['targets'] if t['id'] == standalone['id'])
                 assert private['type'] == 'teams' and 'address' not in private
                 assert 'fixture-private' not in evaluate('document.body.innerText')
@@ -823,8 +807,8 @@ def browser(jar, target, guest, theme, rule_name):
                 # Each page header holds one mute toggle for its own scope.
                 # Start with the host and the guest unmuted.
                 mute_guest = guest_ids[0]
-                assert not api(opener, {'action': 'notifications'})['result']['muted'], 'Host already muted'
-                assert not api(opener, {'action': 'notifications', 'id': mute_guest})['result']['muted'], 'Guest already muted'
+                assert not controller(user, {'action': 'notifications'})['result']['muted'], 'Host already muted'
+                assert not controller(user, {'action': 'notifications', 'id': mute_guest})['result']['muted'], 'Guest already muted'
                 try:
                     for scope in ('all', mute_guest):
                         # The page offers Mute with no duration or schedule.
@@ -879,7 +863,7 @@ def browser(jar, target, guest, theme, rule_name):
                         if scope != 'all':
                             # Guest scopes read that guest's history.
                             query['id'] = scope
-                        assert api(opener, query)['result']['muted'] == 1
+                        assert controller(user, query)['result']['muted'] == 1
                         screenshot('all-muted' if scope == 'all' else 'guest-muted')
                         if scope == 'all':
                             # Guest pages direct managers to the global control.
@@ -899,31 +883,29 @@ def browser(jar, target, guest, theme, rule_name):
                         # Unmute from the header and check the API.
                         evaluate('document.querySelector("[data-notification-action=mute], [data-notification-action=unmute]").click()')
                         wait('!!document.querySelector("#notification-mute input[value=mute_notifications]")', 'Manual unmute failed')
-                        assert not api(opener, query)['result']['muted']
-                    # Real HTTP mute requests need POST and a token, and fail
-                    # in read-only mode or for a guest-only account.
-                    assert 'error' in api(opener, {'action': 'mute_notifications',
-                        'id': mute_guest, 'token': token})
-                    assert 'error' in api(opener, {'action': 'mute_notifications',
-                        'id': mute_guest}, True)
+                        assert not controller(user, query)['result']['muted']
+                    # Mute changes need a token. They fail in read-only mode
+                    # and for a guest-only account.
+                    assert 'error' in controller(user, {'action': 'mute_notifications',
+                        'id': mute_guest})
                     account('readonly', theme, user, '1\n')
-                    assert 'error' in api(opener, {'action': 'mute_notifications',
-                        'id': 'all', 'token': token}, True)
+                    assert 'error' in controller(user, {'action': 'mute_notifications',
+                        'id': 'all', 'token': token})
                     account('readonly', theme, user, '0\n')
                     account('acl', theme, user, json.dumps({'admin': 0, 'vms': mute_guest}))
-                    assert 'error' in api(opener, {'action': 'mute_notifications',
-                        'id': mute_guest, 'token': token}, True)
+                    assert 'error' in controller(user, {'action': 'mute_notifications',
+                        'id': mute_guest, 'token': token})
                     # The guest-only account gets no token or host settings.
                     navigate('notifications.cgi?id=' + mute_guest)
                     assert not evaluate('!!document.querySelector("input[name=token]")')
-                    assert 'error' in api(opener, {'action': 'notification_config'})
+                    assert 'error' in controller(user, {'action': 'notification_config'})
                 finally:
                     # Restore the test account and only the mutes created here.
                     account('readonly', theme, user, '0\n')
                     account('acl', theme, user, json.dumps({'admin': 1}))
                     for scope in ('all', mute_guest):
-                        assert 'result' in api(opener, {'action': 'unmute_notifications',
-                            'id': scope, 'token': token}, True)
+                        assert 'result' in controller(user, {'action': 'unmute_notifications',
+                            'id': scope, 'token': token})
                 navigate('notifications.cgi?tab=targets')
                 print('PASS header mute/unmute for all alerts and one guest, plus ACL:', theme, flush=True)
 
@@ -949,7 +931,7 @@ def browser(jar, target, guest, theme, rule_name):
                     submit('targets', standalone['name'])
                     # The API returns the chat ID, but only says that a token
                     # is saved. The list does not show the token either.
-                    cfg = api(opener, {'action': 'notification_config'})['result']
+                    cfg = controller(user, {'action': 'notification_config'})['result']
                     telegram = next(t for t in cfg['targets'] if t['id'] == standalone['id'])
                     assert (telegram['type'], telegram.get('address')) == ('telegram', '-1001234567890'), ('Saved Telegram destination', telegram['type'], telegram.get('address'))
                     assert telegram['has_secret'] and 'secret' not in telegram and not telegram['enabled']
@@ -974,7 +956,7 @@ def browser(jar, target, guest, theme, rule_name):
                     set_enabled(False)
                     submit('rules', rule['name'])
                     # The rule must now use only the new Telegram destination.
-                    cfg = api(opener, {'action': 'notification_config'})['result']
+                    cfg = controller(user, {'action': 'notification_config'})['result']
                     inline = next(t for t in cfg['targets'] if t['name'] == rule_name + '-telegram-inline')
                     assert inline['type'] == 'telegram' and inline['address'] == '@fixture_channel'
                     assert inline['has_secret'] and 'secret' not in inline
@@ -992,7 +974,7 @@ def browser(jar, target, guest, theme, rule_name):
                         fill(method + '_token', 'a' * 30)
                         set_enabled(False)
                         submit('targets', standalone['name'])
-                        cfg = api(opener, {'action': 'notification_config'})['result']
+                        cfg = controller(user, {'action': 'notification_config'})['result']
                         saved = next(t for t in cfg['targets'] if t['id'] == standalone['id'])
                         assert saved['type'] == method and saved['has_secret'] and not saved['enabled']
                         assert 'secret' not in saved and 'a' * 30 not in evaluate('document.body.innerText')
@@ -1018,7 +1000,7 @@ def browser(jar, target, guest, theme, rule_name):
                         fill(method + '_token', 'a' * 30)
                         set_enabled(False)
                         submit('rules', rule['name'])
-                        cfg = api(opener, {'action': 'notification_config'})['result']
+                        cfg = controller(user, {'action': 'notification_config'})['result']
                         inline = next(t for t in cfg['targets'] if t['name'] == inline_name)
                         updated = next(r for r in cfg['rules'] if r['id'] == rule['id'])
                         assert inline['type'] == method and inline['has_secret']
@@ -1026,14 +1008,14 @@ def browser(jar, target, guest, theme, rule_name):
                     # API-created names must survive display
                     # and an unchanged form save.
                     api_name = rule_name + '-API'
-                    api_target = api(opener, {'action': 'save_notification_target',
+                    api_target = controller(user, {'action': 'save_notification_target',
                         'target': {'name': api_name, 'type': 'email', 'enabled': 0,
-                                   'address': 'sink@example.invalid'}, 'token': token}, True)['result']['id']
+                                   'address': 'sink@example.invalid'}, 'token': token})['result']['id']
                     navigate('notification_form.cgi?kind=target&object=' + api_target)
                     wait('!!document.querySelector("input[value=save_notification_target]")', 'API destination edit failed')
                     assert evaluate('document.querySelector("[name=name]").value') == api_name
                     submit('targets', api_name)
-                    cfg = api(opener, {'action': 'notification_config'})['result']
+                    cfg = controller(user, {'action': 'notification_config'})['result']
                     assert next(t for t in cfg['targets'] if t['id'] == api_target)['name'] == api_name
                     # Progress and confirmation pages must preserve Unicode too.
                     click('#notification-target-' + api_target + ' [name=delete]')
@@ -1050,14 +1032,14 @@ def browser(jar, target, guest, theme, rule_name):
                 for suffix, path in [('success', '/slow'), ('failure', '/fail')]:
                     data = {'name': rule_name + '-test-' + suffix, 'type': 'webhook',
                             'address': f'http://127.0.0.1:{sink.server_port}' + path}
-                    test_targets.append(api(opener, {'action': 'save_notification_target',
-                        'target': data, 'token': token}, True)['result']['id'])
+                    test_targets.append(controller(user, {'action': 'save_notification_target',
+                        'target': data, 'token': token})['result']['id'])
                 # Rows wrap long values and keep actions
                 # scoped to one destination.
-                long_target = api(opener, {'action': 'save_notification_target',
+                long_target = controller(user, {'action': 'save_notification_target',
                     'target': {'name': rule_name + '-long-' + 'x'*40, 'type': 'webhook',
                         'address': f'http://127.0.0.1:{sink.server_port}/' + 'x'*200,
-                        'enabled': 0}, 'token': token}, True)['result']['id']
+                        'enabled': 0}, 'token': token})['result']['id']
                 navigate('notifications.cgi?tab=targets&xnavigation=1' if theme == 'authentic-theme'
                          else 'notifications.cgi?tab=targets')
                 wait('!!document.querySelector("#notification-target-' + hook['id'] + '")',
@@ -1088,7 +1070,7 @@ def browser(jar, target, guest, theme, rule_name):
                          + json.dumps(enabled) + ' && document.querySelector("#notification-target-'
                          + hook['id'] + ' [name=send]").disabled === ' + json.dumps(not enabled),
                          'Inline toggle did not finish saving')
-                    current = api(opener, {'action': 'notification_config'})['result']
+                    current = controller(user, {'action': 'notification_config'})['result']
                     saved = next(t for t in current['targets'] if t['id'] == hook['id'])
                     assert bool(saved['enabled']) == enabled and saved['has_secret']
                     assert saved['address'] == hook['address'] and saved['name'] == hook['name']
@@ -1164,7 +1146,7 @@ def browser(jar, target, guest, theme, rule_name):
                     click('a[href="notifications.cgi?tab=targets"]')
                     wait('!!document.querySelector("#notification-target-' + hook['id'] + '")',
                          'Delete return failed')
-                cfg = api(opener, {'action': 'notification_config'})['result']
+                cfg = controller(user, {'action': 'notification_config'})['result']
                 assert not any(t['id'] == standalone['id'] for t in cfg['targets'])
                 assert any(t['id'] == hook['id'] for t in cfg['targets'])
 
@@ -1195,7 +1177,7 @@ def browser(jar, target, guest, theme, rule_name):
                     })()''', 'Rule switch did not finish saving')
                     # The switch restarts the rule's checks, so its start time
                     # may change. No other setting may.
-                    current = api(opener, {'action': 'notification_config'})['result']
+                    current = controller(user, {'action': 'notification_config'})['result']
                     saved = next(r for r in current['rules'] if r['id'] == before['id'])
                     assert bool(saved['enabled']) == enabled
                     assert {k:v for k,v in saved.items() if k not in ('enabled', 'created')} == {
@@ -1228,7 +1210,7 @@ def browser(jar, target, guest, theme, rule_name):
                     assert evaluate('document.body.innerText.includes(".. done")')
                     click('a[href="notifications.cgi?tab=rules"]')
                     wait('!!document.querySelector("div[id$=_notifications_rules]")', 'Rule return failed')
-                    current = api(opener, {'action': 'notification_config'})['result']
+                    current = controller(user, {'action': 'notification_config'})['result']
                     assert not any(r['id'] == rule_id for r in current['rules'])
                 print('PASS setup, responsive rule and destination rows, inline switches, usage links and progress actions:', theme, flush=True)
                 return
@@ -1374,10 +1356,10 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Sink) as sink:
                     # Read saved samples without a write token or new events.
                     query = {'action': 'notifications', 'id': history_guest,
                              'page': 1, 'limit': 25}
-                    first = api(opener, query)['result']
+                    first = controller(user, query)['result']
                     assert first['total'] >= 125 and len(first['events']) == 25
                     # Adjacent API pages must not repeat event IDs.
-                    second = api(opener, {**query, 'page': 2})['result']
+                    second = controller(user, {**query, 'page': 2})['result']
                     assert not {event['id'] for event in first['events']}.intersection(
                         event['id'] for event in second['events'])
                     # Use the same retained events for browser and API checks.
@@ -1385,50 +1367,46 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Sink) as sink:
                     # Read-only delegates retain guest history, not host data.
                     account('acl', theme, user, json.dumps({'admin': 0, 'vms': history_guest}))
                     account('readonly', theme, user, '1\n')
-                    scoped = api(opener, query)['result']
+                    scoped = controller(user, query)['result']
                     assert scoped['total'] == first['total']
                     assert all(event['owner'] == history_guest and 'deliveries' not in event
                                for event in scoped['events'])
                     # Reject host reads and conflicting navigation.
-                    assert 'error' in api(opener, {'action': 'notifications', 'page': 1})
-                    assert 'error' in api(opener, {**query, 'id': 'host'})
-                    assert 'error' in api(opener, {**query, 'cursor': 0})
+                    assert 'error' in controller(user, {'action': 'notifications', 'page': 1})
+                    assert 'error' in controller(user, {**query, 'id': 'host'})
+                    assert 'error' in controller(user, {**query, 'cursor': 0})
                     print('PASS scoped history API and read-only access:', theme, flush=True)
                     continue
-                token = api(opener, {'action': 'options'})['result']['token']
+                token = controller(user, {'action': 'options'})['result']['token']
                 # Run the setup, form and row checks with Unicode record names.
                 browser(jar, None, None, theme, user + '-setup-Größe-М-Ã©-😀')
                 if '--setup-only' in sys.argv or '--forms-only' in sys.argv:
                     # The selected subset has finished its browser checks.
                     continue
-                # Reads cannot mutate state, and POST still
-                # requires a valid token.
-                assert 'error' in api(opener, {'action': 'save_notification_target',
-                    'token': token}), 'Writes must reject GET'
                 data = {'name': '<img src=x onerror=window.notificationInjected=1>',
                     'type': 'webhook', 'address': f'http://127.0.0.1:{sink.server_port}/events'}
-                assert 'error' in api(opener, {'action': 'save_notification_target',
-                    'target': data}, True), 'Writes must require a signed token'
+                assert 'error' in controller(user, {'action': 'save_notification_target',
+                    'target': data}), 'Writes must require a signed token'
                 # Stored markup tests escaping without sending
                 # to an external address.
-                target = api(opener, {'action': 'save_notification_target',
-                    'target': data, 'token': token}, True)['result']['id']
+                target = controller(user, {'action': 'save_notification_target',
+                    'target': data, 'token': token})['result']['id']
                 # Check existing records with this destination and one guest.
-                guests = api(opener, {'action': 'machines'})['result']
+                guests = controller(user, {'action': 'machines'})['result']
                 assert guests, 'At least one guest is needed for page and ACL checks'
                 guest = guests[0]['id']
                 rule_name = user + '-rule'
                 browser(jar, target, guest, theme, rule_name)
                 # The browser renamed the destination and saved a rule that is
                 # still disabled.
-                cfg = api(opener, {'action': 'notification_config'})['result']
+                cfg = controller(user, {'action': 'notification_config'})['result']
                 assert next(t for t in cfg['targets'] if t['id'] == target)['name'] == 'Notification fixture edited'
                 rule = next(r for r in cfg['rules'] if r['name'] == rule_name)['id']
                 assert not next(r for r in cfg['rules'] if r['id'] == rule)['enabled']
                 # The 100-second deadline allows a default 60-second check
                 # interval plus scheduler and delivery time.
-                test = api(opener, {'action': 'test_notification_target',
-                    'object': target, 'token': token}, True)['result']['id']
+                test = controller(user, {'action': 'test_notification_target',
+                    'object': target, 'token': token})['result']['id']
                 deadline = time.monotonic() + 100
                 while time.monotonic() < deadline:
                     if any(event['id'] == test for event in received):
@@ -1441,18 +1419,18 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Sink) as sink:
                     # not a transport success.
                     raise AssertionError('Scheduled worker did not deliver within 100 seconds')
                 # History must record the delivery as sent.
-                history = api(opener, {'action': 'notifications', 'cursor': test - 1})['result']
+                history = controller(user, {'action': 'notifications', 'cursor': test - 1})['result']
                 assert history['events'][0]['deliveries'][0]['state'] == 'sent'
-                guests = api(opener, {'action': 'machines'})['result']
+                guests = controller(user, {'action': 'machines'})['result']
                 assert guests, 'At least one existing guest is needed for ACL testing'
                 guest = guests[0]['id']
                 # Delegated access permits only the assigned guest's history.
                 account('acl', theme, user, json.dumps({'admin': 0, 'vms': guest}))
-                assert 'error' in api(opener, {'action': 'notification_config'})
-                assert 'error' in api(opener, {'action': 'notifications'})
-                assert 'result' in api(opener, {'action': 'notifications', 'id': guest})
-                assert 'error' in api(opener, {'action': 'test_notification_target',
-                    'object': target, 'token': token}, True)
+                assert 'error' in controller(user, {'action': 'notification_config'})
+                assert 'error' in controller(user, {'action': 'notifications'})
+                assert 'result' in controller(user, {'action': 'notifications', 'id': guest})
+                assert 'error' in controller(user, {'action': 'test_notification_target',
+                    'object': target, 'token': token})
                 print('PASS tabs, create/edit pages, guest history, escaping, signed API, cron and ACL:', theme, flush=True)
             finally:
                 if created:
@@ -1460,14 +1438,14 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Sink) as sink:
                     # before removing its records.
                     account('acl', theme, user, json.dumps({'admin': 1}))
                     if opener and token:
-                        # API cleanup needs the authenticated
-                        # session and signed token.
-                        cfg = api(opener, {'action': 'notification_config'})['result']
+                        # Cleanup runs through the controller and
+                        # needs a signed token.
+                        cfg = controller(user, {'action': 'notification_config'})['result']
                         # Clean up test events even when a browser
                         # assertion interrupted progress.
                         fixture_ids = {r['id'] for r in cfg['targets']
                                        if r['name'].startswith(user + '-setup-')}
-                        history = api(opener, {'action': 'notifications', 'limit': 500})['result']
+                        history = controller(user, {'action': 'notifications', 'limit': 500})['result']
                         for event in history['events']:
                             matches = [d['target'] for d in event.get('deliveries', [])
                                        if d['target'] in fixture_ids]
@@ -1483,14 +1461,14 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Sink) as sink:
                             if record['name'].startswith(user + '-setup-'):
                                 # The unique run prefix
                                 # excludes pre-existing records.
-                                assert 'result' in api(opener, {'action': 'delete_notification_rule',
-                                    'object': record['id'], 'token': token}, True)
+                                assert 'result' in controller(user, {'action': 'delete_notification_rule',
+                                    'object': record['id'], 'token': token})
                         for record in cfg['targets']:
                             if record['name'].startswith(user + '-setup-'):
                                 # The unique run prefix
                                 # excludes pre-existing records.
-                                assert 'result' in api(opener, {'action': 'delete_notification_target',
-                                    'object': record['id'], 'token': token}, True)
+                                assert 'result' in controller(user, {'action': 'delete_notification_target',
+                                    'object': record['id'], 'token': token})
                         # Find the edit rule by name if the run failed before
                         # recording its ID.
                         rule = next((r['id'] for r in cfg['rules']
@@ -1498,13 +1476,13 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Sink) as sink:
                         if rule:
                             # Remove the edit fixture rule
                             # before its destination.
-                            assert 'result' in api(opener, {'action': 'delete_notification_rule',
-                                'object': rule, 'token': token}, True)
+                            assert 'result' in controller(user, {'action': 'delete_notification_rule',
+                                'object': rule, 'token': token})
                         if target:
                             # Rules are gone, so their fixture
                             # destination is removable.
-                            assert 'result' in api(opener, {'action': 'delete_notification_target',
-                                'object': target, 'token': token}, True)
+                            assert 'result' in controller(user, {'action': 'delete_notification_target',
+                                'object': target, 'token': token})
                     if test:
                         # The scheduled-delivery test has
                         # its own retained event.

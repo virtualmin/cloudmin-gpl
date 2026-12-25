@@ -8,6 +8,16 @@ error_setup($text{'statistics_error'});
 error('Form is too large') if (($ENV{'CONTENT_LENGTH'} || 0) > 8192);
 ReadParse();
 
+# Charts use the viewer's Webmin permissions.
+if (($in{'action'} // '') eq 'statistics') {
+	my $result = eval { call_vm_api(1, 'statistics', \%in) };
+	my $error = $@;
+	print "Cache-Control: no-store\r\n";
+	print_json($error ? { error => error_message($error) }
+			  : { result => $result }, 0, 1);
+	exit;
+	}
+
 # Authorize the requested scope before looking up guest details or history.
 my $vm;
 my $ok = eval {

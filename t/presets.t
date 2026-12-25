@@ -11,6 +11,7 @@ $module_root_directory = "$Bin/..";
 $root_directory = $CloudminTest::webmin_root;
 require "$Bin/../cloudmin-pages.pl";
 require "$Bin/../cloudmin-presets-lib.pl";
+require "$Bin/../lib/Cloudmin/CLI.pm";
 open(my $lang, '<', "$Bin/../lang/en") or die $!;
 while (<$lang>) { chomp; $text{$1} = $2 if /^([^=]+)=(.*)$/; }
 close($lang);
@@ -176,6 +177,17 @@ for my $case ( [ memory_mib => 'bad', qr/positive number for Memory/ ],
 # Resolve selected presets while preserving explicit empty and zero overrides.
 my $tmpl = $store->save('template', $template);
 my $tid = $tmpl->{'id'};
+# Local creation starts by default. Remote callers use the template's setting.
+for my $action (qw(create review)) {
+	my %fields = ( name => 'guest', template => $tid );
+	is($store->resolve(Cloudmin::CLI::api_input($action, \%fields, 0))->{'start'},
+	   1, "local $action defaults to start=yes even when the template sets start=no");
+	is($store->resolve(Cloudmin::CLI::api_input($action, \%fields, 1))->{'start'},
+	   0, "remote $action keeps the template startup setting");
+	$fields{'start'} = 'no';
+	is($store->resolve(Cloudmin::CLI::api_input($action, \%fields, 0))->{'start'},
+	   0, "local $action honours start=no");
+	}
 is_deeply($store->resolve({ template => $tid, plan => $id, name => 'guest',
 			    cpus => 3, username => '', start => 0 }),
 	  { %{$store->get('template',
@@ -525,6 +537,12 @@ my $inherit_packages =
 is($store->resolve({ template => $inherit_packages->{'id'} })->{'packages'},
    'jq',
    'an unset package list still inherits Default Template');
+my $iso_id = $store->save('template', { name => 'ISO installer',
+	settings => { image => 'a' x 32, install_source => 'iso' } })->{'id'};
+ok(!Cloudmin::Software::enabled($store->resolve({ template => $iso_id })),
+   'an ISO template skips inherited packages when the request omits the source');
+is($store->resolve({ template => $iso_id, install_source => 'cloud' })->{'packages'},
+   'jq', 'an explicit cloud source still inherits packages');
 $store->save('template', { %{$store->get('template', $base_id)},
 			   settings => $package_base->{'settings'} });
 my $cloned = $store->resolve({ template => $script_template->{'id'} }, 'clone');

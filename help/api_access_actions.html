@@ -1,0 +1,35 @@
+<header>Allowed actions</header>
+
+<p>The account can run only the actions granted here. A new account has none.
+Virtual machine actions apply to the assigned virtual machines and to those the
+account creates. Job actions show only the account's own jobs.</p>
+
+<p>Host-wide actions require access to all current and future virtual machines.
+Each needs its own grant. For example, listing saved SSH keys shows public
+keys. Downloading a private key requires a separate grant.</p>
+
+<p>Registering a host directory as storage, attaching existing host volumes
+and writing backups to a chosen path can expose or overwrite host files.
+Give these grants only to accounts you trust as host administrators.
+Changing hardware or growing disks can exceed the size set by a creation
+plan.</p>
+
+<p>Some changes must include the current revision, so the account also needs
+permission to read it. Changing hardware, disks or interfaces needs permission
+to read the virtual machine's settings. Changing snapshots needs permission to
+list them. Removing a guest key needs permission to list the guest's keys.
+Editing or deleting a saved key, or adding one to a guest by ID, needs
+permission to list saved public keys. Listing API accounts lets a script look
+up the ID it needs to edit or delete one.</p>
+
+<p>The account can delete only virtual machines it created. Deleting a virtual
+machine keeps its disks. With the extra disk deletion permission, the account
+can also remove disks that were created with the virtual machine.</p>
+
+<p>An API account can list, edit or delete only accounts it created directly.
+It can grant only its own actions, templates and plans. If its client
+addresses are restricted, the new login must keep that restriction. Removing
+a grant also removes its use by accounts it created. Disabling or deleting
+the creator blocks those accounts.</p>
+
+<footer>

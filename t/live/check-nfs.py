@@ -198,7 +198,7 @@ def check_aliased_mount(external):
         )
         api(
             'pool_start',
-            {'id': pool.UUIDString(), 'revision': record()['revision']},
+            {'pool': pool.UUIDString(), 'revision': record()['revision']},
         )
     else:
         # Cloudmin registrations use a canonical target and need the same guard.
@@ -206,7 +206,6 @@ def check_aliased_mount(external):
             'register_pool',
             {
                 'name': name,
-                'type': 'netfs',
                 'server': '127.0.0.1',
                 'export': str(export),
                 'path': str(mount),
@@ -220,7 +219,7 @@ def check_aliased_mount(external):
         # its alias.
         api(
             'pool_stop',
-            {'id': pool.UUIDString(), 'revision': record()['revision']},
+            {'pool': pool.UUIDString(), 'revision': record()['revision']},
             fail='still mounted',
         )
         assert os.path.ismount(mount), 'Alias mismatch did not leave a mount'
@@ -233,18 +232,18 @@ def check_aliased_mount(external):
         # against a real mount which libvirt considers inactive.
         api(
             'pool_stop',
-            {'id': pool.UUIDString(), 'revision': record()['revision']},
+            {'pool': pool.UUIDString(), 'revision': record()['revision']},
         )
         run('mount', '-t', 'nfs', '[::1]:' + str(export), str(mount))
         print('SKIP: kernel did not merge NFS server aliases', flush=True)
     # Refuse unregistration while mounted, then allow it after manual recovery.
-    review = api('pool_review', {'id': pool.UUIDString(), 'stop': 1})
+    review = api('pool_review', {'pool': pool.UUIDString(), 'stop': 1})
     api(
         'unregister_pool',
         {
-            'id': pool.UUIDString(),
+            'pool': pool.UUIDString(),
             'stop': 1,
-            'confirm': 1,
+            'yes': 1,
             'revision': review['revision'],
         },
         fail='still mounted',
@@ -253,13 +252,13 @@ def check_aliased_mount(external):
         'Registration was lost'
     )
     run('umount', str(mount))
-    review = api('pool_review', {'id': pool.UUIDString(), 'stop': 1})
+    review = api('pool_review', {'pool': pool.UUIDString(), 'stop': 1})
     api(
         'unregister_pool',
         {
-            'id': pool.UUIDString(),
+            'pool': pool.UUIDString(),
             'stop': 1,
-            'confirm': 1,
+            'yes': 1,
             'revision': review['revision'],
         },
     )
@@ -316,13 +315,13 @@ try:
             info['manageable'] and info['unregisterable'] and info['autostart']
         )
         # Remove each form-created pool before testing the next theme or CLI.
-        review = api('pool_review', {'id': pool.UUIDString(), 'stop': 1})
+        review = api('pool_review', {'pool': pool.UUIDString(), 'stop': 1})
         api(
             'unregister_pool',
             {
-                'id': pool.UUIDString(),
+                'pool': pool.UUIDString(),
                 'stop': 1,
-                'confirm': 1,
+                'yes': 1,
                 'revision': review['revision'],
             },
         )
@@ -350,7 +349,7 @@ try:
     assert not info['autostart'] and info['type'] == 'netfs'
     api(
         'pool_autostart',
-        {'id': pool.UUIDString(), 'revision': info['revision'], 'enabled': 1},
+        {'pool': pool.UUIDString(), 'revision': info['revision'], 'enabled': 1},
     )
     # Copies must flatten raw and QCOW2 chains and survive source deletion.
     print(
@@ -411,7 +410,7 @@ try:
     # Refuse to unmount a running guest's disk, then release the fixture guest.
     api(
         'pool_stop',
-        {'id': pool.UUIDString(), 'revision': record()['revision']},
+        {'pool': pool.UUIDString(), 'revision': record()['revision']},
         fail='Stop virtual machines',
     )
     print(
@@ -435,13 +434,13 @@ try:
     marker = mount / 'preserve.txt'
     marker.write_text('export contents must survive pool lifecycle\n')
     api(
-        'pool_stop', {'id': pool.UUIDString(), 'revision': record()['revision']}
+        'pool_stop', {'pool': pool.UUIDString(), 'revision': record()['revision']}
     )
     assert not os.path.ismount(mount)
     (mount / 'local-file').write_text('do not hide me')
     api(
         'pool_start',
-        {'id': pool.UUIDString(), 'revision': record()['revision']},
+        {'pool': pool.UUIDString(), 'revision': record()['revision']},
         fail='empty directory',
     )
     (mount / 'local-file').unlink()
@@ -450,7 +449,7 @@ try:
         run('setsebool', '-P', 'virt_use_nfs', 'off')
     api(
         'pool_start',
-        {'id': pool.UUIDString(), 'revision': record()['revision']},
+        {'pool': pool.UUIDString(), 'revision': record()['revision']},
     )
     if selinux_state:
         # Restarting the pool must restore guest access too.
@@ -462,7 +461,6 @@ try:
     api(
         'register_pool',
         {
-            'type': 'netfs',
             'name': name + '-duplicate',
             'server': '127.0.0.1',
             'export': str(export),
@@ -471,13 +469,13 @@ try:
         fail='already mounted',
     )
     # Unregistration must leave the remote marker intact after unmounting.
-    review = api('pool_review', {'id': pool.UUIDString(), 'stop': 1})
+    review = api('pool_review', {'pool': pool.UUIDString(), 'stop': 1})
     api(
         'unregister_pool',
         {
-            'id': pool.UUIDString(),
+            'pool': pool.UUIDString(),
             'stop': 1,
-            'confirm': 1,
+            'yes': 1,
             'revision': review['revision'],
         },
     )

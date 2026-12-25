@@ -7,7 +7,7 @@ use Cwd ();
 require(
 	Cwd::abs_path(File::Basename::dirname(__FILE__).
 		      '/cloudmin-access-lib.pl'));
-our ($module_root_directory, $remote_user);
+our $module_root_directory;
 require "$module_root_directory/lib/Cloudmin/Storage.pm";
 require "$module_root_directory/cloudmin-disk-labels.pl";
 
@@ -35,14 +35,14 @@ check_storage_access($in);
 }
 
 # check_storage_access(input) checks host/manage access and input.token. Shared
-# by browser and local API calls; read-only sessions cannot proceed.
+# by the browser, the CLI and the API; read-only sessions cannot proceed.
 sub check_storage_access
 {
 my ($in) = @_;
 require_access('host');
 die "Storage changes are disabled in read-only mode\n" if (is_readonly_mode());
 require_access('manage');
-get_image_jobs()->check_token($remote_user, $in->{'token'});
+get_image_jobs()->check_token(api_job_owner(), $in->{'token'});
 }
 
 # storage_volume_selection(input, [confirmed]) Keeps names paired with pool IDs

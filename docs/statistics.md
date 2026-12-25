@@ -49,7 +49,9 @@ An interval crossing a summary boundary is split proportionally because counters
 
 ## Read API
 
-Both operations use the existing authenticated version-one `api.cgi` API and allow GET. VM queries require view permission for that exact UUID. Host queries and exports require host-administrator access. Permissions are checked before reading history, devices or events.
+Both operations support GET through `api.cgi` with a dedicated API account. To read guest statistics, grant `statistics` and access to the requested virtual machine. Accounts assigned all virtual machines can query host history with `host_statistics` and export summaries with `statistics_export`.
+
+Charts load through `statistics.cgi` using the viewer's Webmin permissions.
 
 `action=statistics` accepts:
 

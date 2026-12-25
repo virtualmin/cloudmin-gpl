@@ -205,7 +205,7 @@ def login(theme):
     )
     # Theme language bundles may contain "Login failed" even after success.
     # Verify access to an authenticated endpoint instead of matching that text.
-    status, text = request('/server-manager/api.cgi?action=list')
+    status, text = request('/server-manager/statistics.cgi?action=statistics')
     assert status == 200 and 'result' in json.loads(text), (
         'Fixture login did not grant module access'
     )

@@ -323,6 +323,13 @@ cd /usr/share/webmin/server-manager
 runuser -u nobody -- prove t/
 ```
 
+Live HTTPS tests use temporary dedicated API accounts with explicit grants.
+They also check that ordinary Webmin logins cannot use `api.cgi`.
+Browser tests use Webmin sessions. To check the same user's permissions and
+jobs outside a page request, `t/live/ui_controller.py` runs the shared
+controller locally through `t/live/ui-controller.pl`. This helper accepts
+only temporary Cloudmin fixture users and runs only as root on Linux.
+
 On a disposable Cloudmin host, `t/live/check-workers.pl` checks actual UIDs, denied access,
 cross-task isolation, hostile output, cancellation, deadlines, descendant
 cleanup, checksums, SSH keys and seed generation. The image, inspection and virtual machine

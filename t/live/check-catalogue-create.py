@@ -19,6 +19,8 @@ import time
 import urllib.parse
 import urllib.request
 
+from ui_controller import api
+
 # Keep fixture accounts and guest changes on an authorized Linux test host.
 if platform.system() != 'Linux' or os.geteuid() != 0:
     raise SystemExit('Run only on an authorized Linux test host as root')
@@ -113,22 +115,12 @@ class Form(HTMLParser):
             self.textarea = None
 
 
-# request(path, [fields], [as_json]) submits only the generated fixture session.
-def request(path, fields=None, as_json=False):
-    data = None
+def request(path, fields=None):
+    # Send form data only for POST requests.
     headers = {'Referer': base + '/server-manager/machine_form.cgi'}
-    # GET requests have no body; mutations use the controller's expected format.
+    data = None
     if fields is not None:
-        data = (
-            json.dumps(fields)
-            if as_json
-            else urllib.parse.urlencode(fields, doseq=True)
-        ).encode()
-        headers['Content-Type'] = (
-            'application/json'
-            if as_json
-            else 'application/x-www-form-urlencoded'
-        )
+        data = urllib.parse.urlencode(fields, doseq=True).encode()
     with opener.open(
         urllib.request.Request(base + path, data=data, headers=headers),
         timeout=90,
@@ -136,20 +128,6 @@ def request(path, fields=None, as_json=False):
         page = response.read().decode()
     assert 'Error - Perl execution failed' not in page, path + ' crashed'
     return page
-
-
-# api(action, [fields]) uses the public controller, including its token checks.
-def api(action, fields=None):
-    result = json.loads(
-        request(
-            '/server-manager/api.cgi'
-            + ('?action=' + action if fields is None else ''),
-            None if fields is None else {'action': action, **fields},
-            fields is not None,
-        )
-    )
-    assert 'result' in result, result.get('error', 'Missing API result')
-    return result['result']
 
 
 # wait_job(ident) bounds asynchronous image and guest creation checks.

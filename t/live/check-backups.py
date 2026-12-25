@@ -284,7 +284,7 @@ try:
         libvirt.VIR_DOMAIN_XML_INACTIVE | libvirt.VIR_DOMAIN_XML_SECURE
     )
     mac = ET.fromstring(xml).find('./devices/interface/mac').get('address')
-    target = {'mode': 'local', 'path': str(archives)}
+    target = {'dest-mode': 'local', 'dest-path': str(archives)}
     original_nvram = ET.fromstring(xml).find('./os/nvram')
     nvram_hash = (
         digest(Path(original_nvram.text))
@@ -324,7 +324,7 @@ try:
         )
         fields = {
             'id': ident,
-            'target': target,
+            **target,
             'shutdown': shutdown,
             'compression': int(scenario != 'cold'),
             'attempt': secrets.token_hex(16),
@@ -425,7 +425,7 @@ try:
             {
                 'inspection': inspection['id'],
                 'pool': pool.UUIDString(),
-                'confirm': 1,
+                'yes': 1,
             }
         ),
         text=True,
@@ -445,7 +445,7 @@ try:
             {
                 'inspection': inspection['id'],
                 'pool': pool.UUIDString(),
-                'confirm': 1,
+                'yes': 1,
                 'attempt': secrets.token_hex(16),
             },
         )

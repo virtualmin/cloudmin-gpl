@@ -5,7 +5,6 @@ Check editor and details power controls with a diskless guest in both layouts.
 
 import argparse
 import http.cookiejar
-import json
 import os
 from pathlib import Path
 import secrets
@@ -16,6 +15,8 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+
+from api_auth import dedicated_api
 
 # Power operations belong on the disposable Linux test host.
 if sys.platform != 'linux' or os.geteuid() != 0:
@@ -140,40 +141,22 @@ try:
         )
         assert not guest.isActive(), 'The controlled shutdown did not complete'
         # HTTP clients must also confirm, provide a valid token, and use POST.
-        guest.create()
-        token = json.loads(
-            request(opener, '/server-manager/api.cgi?action=options')
-        )['result']['token']
-        for fields, reason in [
-            ({'token': token}, 'Confirm force power off'),
-            ({'token': token, 'confirm': '0'}, 'Confirm force power off'),
-            ({'token': '', 'confirm': '1'}, 'form has expired'),
-        ]:
-            response = json.loads(
-                request(
-                    opener,
-                    '/server-manager/api.cgi',
-                    {'action': 'force_off', 'id': ident, **fields},
-                )
-            )
-            assert reason.lower() in response.get('error', '').lower(), response
+        with dedicated_api('force_off', vms=ident) as (api, _):
+            token = api('options')['result']['token']
+            response = api('force_off', {'id': ident, 'yes': 1, 'token': token})
+            assert 'already stopped' in response.get('error', ''), response
+            guest.create()
+            for fields, reason in [
+                ({'token': token}, 'Missing required field: yes'),
+                ({'token': token, 'yes': '0'}, 'Confirmation requires yes=1'),
+                ({'token': '', 'yes': '1'}, 'form has expired'),
+            ]:
+                response = api('force_off', {'id': ident, **fields})
+                assert reason.lower() in response.get('error', '').lower(), response
+                active_fixture()
+            response = api('force_off', {'id': ident, 'yes': 1}, get=True)
+            assert 'Use POST' in response.get('error', ''), response
             active_fixture()
-        response = json.loads(
-            request(
-                opener,
-                '/server-manager/api.cgi?'
-                + urllib.parse.urlencode(
-                    {
-                        'action': 'force_off',
-                        'id': ident,
-                        'confirm': 1,
-                        'token': token,
-                    }
-                ),
-            )
-        )
-        assert 'Use POST' in response.get('error', ''), response
-        active_fixture()
         # A diskless firmware guest ignores ACPI shutdown; only confirmation
         # stops it.
         edit_guest(
@@ -206,19 +189,6 @@ try:
         assert not guest.isActive() and guest.isPersistent(), (
             'Editor emergency stop failed'
         )
-        response = json.loads(
-            request(
-                opener,
-                '/server-manager/api.cgi',
-                {
-                    'action': 'force_off',
-                    'id': ident,
-                    'confirm': 1,
-                    'token': token,
-                },
-            )
-        )
-        assert 'already stopped' in response.get('error', ''), response
         print(
             'PASS: '
             + theme

@@ -20,6 +20,8 @@ import time
 import urllib.parse
 import urllib.request
 
+from api_auth import dedicated_api
+
 # Parse fixture targets before loading browser tools or creating a test account.
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument(
@@ -333,39 +335,16 @@ try:
                     'document.body.innerText.includes("restores the bridge")'
                 )
                 # HTTP review must keep configuration backups private.
-                before = json.loads(
-                    request('/server-manager/api.cgi?action=bridge_status')
-                )
-                reviewed = json.loads(
-                    request(
-                        '/server-manager/api.cgi',
-                        {
-                            'action': 'bridge_remove_review',
-                            'name': form['name'],
-                            'token': form['token'],
-                        },
-                    )
-                )
-                assert reviewed['result']['source'] == args.port, (
-                    f'Expected port {args.port} for {args.bridge}'
-                )
-                assert not {'files', 'saved', 'port'} & set(reviewed['result'])
-                # Submit an invalid revision and verify no transaction changed.
-                rejected = json.loads(
-                    request(
-                        '/server-manager/api.cgi',
-                        {
-                            'action': 'bridge_remove',
-                            'name': form['name'],
-                            'revision': 'stale',
-                            'token': form['token'],
-                        },
-                    )
-                )
-                assert 'review the bridge again' in rejected['error']
-                after = json.loads(
-                    request('/server-manager/api.cgi?action=bridge_status')
-                )
+                with dedicated_api('bridge_status bridge_remove') as (api, _):
+                    token = api('options')['result']['token']
+                    before = api('bridge_status')
+                    fields = {'name': form['name'], 'token': token}
+                    reviewed = api('bridge_remove_review', fields)
+                    assert reviewed['result']['source'] == args.port
+                    assert not {'files', 'saved', 'port'} & set(reviewed['result'])
+                    rejected = api('bridge_remove', dict(fields, revision='stale'))
+                    assert 'review the bridge again' in rejected['error']
+                    after = api('bridge_status')
                 assert before == after, (
                     'Rejected HTTP request changed the transaction'
                 )

@@ -18,6 +18,8 @@ import urllib.parse
 import urllib.request
 import websocket
 
+from ui_controller import controller
+
 # This test moves installed Pro files and edits the test host's module settings.
 if os.geteuid() != 0 or os.uname().sysname != 'Linux':
     raise SystemExit('Run as root on an authorized disposable Linux test host')
@@ -278,24 +280,12 @@ def main():
                     ),
                 )
 
-                # request(path, [fields], [json_body]) never prints
-                # session credentials.
-                def request(path, fields=None, json_body=False):
-                    data = (
-                        None
-                        if fields is None
-                        else (
-                            json.dumps(fields)
-                            if json_body
-                            else urllib.parse.urlencode(fields)
-                        ).encode()
-                    )
-                    headers = {
-                        'Referer': BASE + '/server-manager/machine_form.cgi'
-                    }
-                    # Form posts and JSON API calls use different content types.
-                    if json_body:
-                        headers['Content-Type'] = 'application/json'
+                def request(path, fields=None):
+                    # Send form data only for POST requests.
+                    headers = {'Referer': BASE + '/server-manager/machine_form.cgi'}
+                    data = None
+                    if fields is not None:
+                        data = urllib.parse.urlencode(fields).encode()
                     with opener.open(
                         urllib.request.Request(
                             BASE + path, data=data, headers=headers
@@ -323,9 +313,7 @@ def main():
                     + ('0' * 31 + '2')
                     + '&editmode=software'
                 )
-                options = json.loads(
-                    request('/server-manager/api.cgi?action=options')
-                )['result']
+                options = controller(user, {'action': 'options'})['result']
                 image = next(
                     i
                     for i in options['images']
@@ -361,13 +349,7 @@ def main():
                     software='none',
                     before_script='true',
                 )
-                result = json.loads(
-                    request(
-                        '/server-manager/api.cgi',
-                        dict(fields, action='review'),
-                        True,
-                    )
-                )
+                result = controller(user, dict(fields, action='review'))
                 assert (
                     result.get('result', {}).get('before_script') == 'true'
                 ), result.get('error')
@@ -400,30 +382,21 @@ def main():
                 )
                 browser_check(jar, path, False)
                 for action in ('review', 'create'):
-                    result = json.loads(
-                        request(
-                            '/server-manager/api.cgi',
-                            dict(fields, action=action),
-                            True,
-                        )
-                    )
+                    result = controller(user, dict(fields, action=action))
                     assert 'require Cloudmin Pro' in result.get('error', ''), (
                         result.get('error')
                     )
                 # Inheriting a script cannot bypass the API or CLI edition gate.
                 inherited = dict(fields, template='0' * 31 + '2')
                 inherited.pop('before_script')
-                result = json.loads(
-                    request(
-                        '/server-manager/api.cgi',
-                        dict(inherited, action='review'),
-                        True,
-                    )
-                )
+                result = controller(user, dict(inherited, action='review'))
                 assert 'require Cloudmin Pro' in result.get('error', ''), (
                     result.get('error')
                 )
-                cli_fields = {k: v for k, v in fields.items() if k != 'token'}
+                cli_fields = {k.replace('_', '-'): v for k, v in fields.items()
+                              if k != 'token'}
+                cli_fields['memory'] = cli_fields.pop('memory-mib')
+                cli_fields['disk'] = cli_fields.pop('disk-gib')
                 cli = subprocess.run(
                     ['perl', str(MODULE / 'api.pl'), 'review'],
                     input=json.dumps(cli_fields),
@@ -453,13 +426,7 @@ def main():
                         virtualmin_type='mini',
                         webmin_register='0',
                     )
-                    result = json.loads(
-                        request(
-                            '/server-manager/api.cgi',
-                            dict(ordinary, action='review'),
-                            True,
-                        )
-                    )
+                    result = controller(user, dict(ordinary, action='review'))
                     assert 'result' in result, result.get('error')
                 # The preference hides empty previews in either theme.
                 CONFIG.write_text(

@@ -14,6 +14,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from ui_controller import controller
+
 # Fixture accounts and guest inspection belong only on the Linux test host.
 if sys.platform != 'linux' or os.geteuid() != 0:
     raise SystemExit('Run on an authorized Linux test host as root')
@@ -104,6 +106,7 @@ def account(mode, grants):
         {'user': name, 'pass': password},
         {'Cookie': 'testing=1'},
     )
+    page.user = name
     return page
 
 
@@ -129,55 +132,41 @@ try:
     # clone access.
     delegated = account('create', {'admin': 0, 'vms': source, 'power': 1})
     for page, reason in ((readonly, 'read-only'), (delegated, 'Access denied')):
-        result = json.loads(
-            page(
-                '/server-manager/api.cgi',
-                {
-                    'action': 'clone',
-                    'id': source,
-                    'token': form.values['token'],
-                },
-            )
-        )
-        assert reason in result.get('error', ''), result
-    result = json.loads(
-        delegated('/server-manager/api.cgi?action=clone_options&id=' + source)
-    )
-    assert 'Access denied' in result.get('error', ''), result
-    assert 'clone_machine_form.cgi' not in delegated(
-        '/server-manager/machine.cgi?id=' + source
-    )
-    result = json.loads(
-        admin('/server-manager/api.cgi?action=clone&id=' + source)
-    )
-    # Mutation requires both POST and a valid signed form token.
-    assert 'Use POST' in result.get('error', ''), result
-    result = json.loads(
-        admin(
-            '/server-manager/api.cgi',
-            {'action': 'clone', 'id': source, 'token': 'invalid'},
-        )
-    )
-    assert 'expired' in result.get('error', '').lower(), result
-    # A valid token does not bypass the source revision or persist a failed job.
-    result = json.loads(
-        admin(
-            '/server-manager/api.cgi',
+        result = controller(
+            page.user,
             {
                 'action': 'clone',
                 'id': source,
                 'token': form.values['token'],
-                'revision': 'stale',
-                'clone_mode': 'unchanged',
-                'confirm_unchanged': 1,
-                'name': 'invalid-fixture',
             },
         )
+        assert reason in result.get('error', ''), result
+    result = controller(delegated.user, {'action': 'clone_options', 'id': source})
+    assert 'Access denied' in result.get('error', ''), result
+    assert 'clone_machine_form.cgi' not in delegated(
+        '/server-manager/machine.cgi?id=' + source
+    )
+    # A mutation requires a valid signed form token.
+    result = controller(
+        admin.user,
+        {'action': 'clone', 'id': source, 'token': 'invalid'},
+    )
+    assert 'expired' in result.get('error', '').lower(), result
+    # A valid token does not bypass the source revision or persist a failed job.
+    result = controller(
+        admin.user,
+        {
+            'action': 'clone',
+            'id': source,
+            'token': form.values['token'],
+            'revision': 'stale',
+            'clone_mode': 'unchanged',
+            'confirm_unchanged': 1,
+            'name': 'invalid-fixture',
+        },
     )
     assert 'changed' in result.get('error', ''), result
-    choices = json.loads(
-        admin('/server-manager/api.cgi?action=clone_options&id=' + source)
-    )['result']
+    choices = controller(admin.user, {'action': 'clone_options', 'id': source})['result']
     baseline = {
         'action': 'clone',
         'id': source,
@@ -197,18 +186,16 @@ try:
         ({'clone_mode': 'unprepared'}, 'Select prepared'),
         ({'name': '../escape'}, 'name'),
     ):
-        result = json.loads(
-            admin('/server-manager/api.cgi', {**baseline, **changes})
-        )
+        result = controller(admin.user, {**baseline, **changes})
         assert message in result.get('error', ''), result
     assert not any(
         job['name'] == 'invalid-fixture'
-        for job in json.loads(admin('/server-manager/api.cgi?action=list'))[
+        for job in controller(admin.user, {'action': 'list'})[
             'result'
         ]
     )
     print(
-        'PASS: clone form, host-only access, read-only denial, CSRF, POST and stale-source checks'
+        'PASS: clone form, host-only access, read-only denial, CSRF and stale-source checks'
     )
 finally:
     # Remove only accounts allocated by this run, including after an assertion.

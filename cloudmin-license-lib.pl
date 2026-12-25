@@ -2,8 +2,7 @@
 use strict;
 use warnings;
 use Digest::SHA qw(sha256_hex);
-our (%module_info, %text, $module_root_directory, $module_var_directory,
-     $remote_user);
+our (%module_info, %text, $module_root_directory, $module_var_directory);
 require "$module_root_directory/lib/Cloudmin/License.pm";
 
 # cloudmin_pro() detects installed extensions independently of display settings.
@@ -347,7 +346,7 @@ my ($action, $input) = @_;
 require_access('host');
 die "License changes are disabled in read-only mode\n" if (is_readonly_mode());
 die "License management is available in Cloudmin Pro\n" if (!cloudmin_pro());
-get_image_jobs()->check_token($remote_user, $input->{'token'});
+get_image_jobs()->check_token(api_job_owner(), $input->{'token'});
 die "Unknown license action\n"
 	if (
 		$action !~ /\A(?:check_license|change_license|deregister_license)\z/);

@@ -26,6 +26,8 @@ import urllib.request
 import uuid
 from xml.etree import ElementTree as ET
 
+from ui_controller import controller
+
 # Guest and Webmin account changes belong only on the authorized Linux
 # test host.
 if sys.platform != 'linux' or os.geteuid() != 0:
@@ -103,23 +105,12 @@ class Fields(HTMLParser):
             self.select = None
 
 
-# request(opener, path, [fields], [as_json]) sends GET when fields is None.
-# Otherwise send a form POST, or JSON when as_json is true (default false).
-def request(opener, path, fields=None, as_json=False):
+def request(opener, path, fields=None):
+    # Send form data only for POST requests.
     headers = {'Referer': base + '/server-manager/machine.cgi'}
     body = None
-    # Put submitted fields in the request body, never the URL or test output.
     if fields is not None:
-        body = (
-            json.dumps(fields).encode()
-            if as_json
-            else urllib.parse.urlencode(fields).encode()
-        )
-        headers['Content-Type'] = (
-            'application/json'
-            if as_json
-            else 'application/x-www-form-urlencoded'
-        )
+        body = urllib.parse.urlencode(fields).encode()
     with opener.open(
         urllib.request.Request(base + path, data=body, headers=headers),
         timeout=45,
@@ -174,16 +165,10 @@ def grants(user, **fields):
     )
 
 
-# api(opener, action, **fields) exercises JSON requests without logging bodies.
-def api(opener, action, **fields):
-    return json.loads(
-        request(
-            opener,
-            '/server-manager/api.cgi',
-            {'action': action, **fields},
-            True,
-        )
-    )
+# api(user, action, **fields) runs the UI controller as that Webmin user and
+# returns its result or error.
+def api(user, action, **fields):
+    return controller(user, dict(fields, action=action))
 
 
 # guest_command(command, [timeout]) runs root checks over the fixture's SSH.
@@ -361,7 +346,7 @@ try:
         input=json.dumps(
             {
                 'id': identity,
-                'username': 'passwordfixture',
+                'user': 'passwordfixture',
                 'password': password,
             }
         ),
@@ -378,25 +363,20 @@ try:
     print('PASS: CLI reset verified inside the guest', flush=True)
 
     # Test both themes through HTTP, including delegation and real form POSTs.
+    reset_path = '/server-manager/edit_machine.cgi?id=' + identity + '&password_reset=1'
     for theme in ('authentic-theme', 'gray-theme'):
         user, opener = account(theme)
-        token = api(opener, 'options')['result']['token']
+        # Host administrators can select a discovered account or enter another.
+        page = request(opener, reset_path)
+        form = Fields(page).values
+        assert 'password_username' in form and 'Other account...' in page, (
+            'Account picker is missing'
+        )
         fields = dict(
             id=identity,
             username='passwordfixture',
             password=new_password(),
-            token=token,
-        )
-        # Host administrators can select a discovered account or enter another.
-        page = request(
-            opener,
-            '/server-manager/edit_machine.cgi?id='
-            + identity
-            + '&password_reset=1',
-        )
-        form = Fields(page).values
-        assert 'password_username' in form and 'Other account...' in page, (
-            'Account picker is missing'
+            token=form['token'],
         )
         for selection, manual in (
             ('passwordfixture', 'cloudmin_missing_account'),
@@ -421,38 +401,32 @@ try:
         # Reject missing tokens, power-only grants and foreign VM IDs.
         assert (
             'expired'
-            in api(opener, 'reset_password', **dict(fields, token=''))['error']
+            in api(user, 'reset_password', **dict(fields, token=''))['error']
         )
         grants(user, admin=0, vms=identity, power=1)
-        assert 'permissions' in api(opener, 'reset_password', **fields)['error']
+        assert 'permissions' in api(user, 'reset_password', **fields)['error']
         grants(user, admin=0, vms=identity, password=1)
         assert (
             'permissions'
             in api(
-                opener, 'reset_password', **dict(fields, id=str(uuid.uuid4()))
+                user, 'reset_password', **dict(fields, id=str(uuid.uuid4()))
             )['error']
         )
         # Password-only delegates can reset accounts without power controls.
-        options_result = api(opener, 'options')['result']
+        options_result = api(user, 'options')['result']
         assert (
             options_result['permissions']['password']
             and not options_result['permissions']['power']
         )
-        fields['token'] = options_result['token']
-        result = api(opener, 'reset_password', **fields)
+        form = Fields(request(opener, reset_path)).values
+        fields['token'] = form['token']
+        result = api(user, 'reset_password', **fields)
         assert result.get('result', {}).get('action') == 'reset_password', (
-            'JSON API reset failed'
+            'Controller reset failed'
         )
         verify_password(fields['password'])
         # Webmin's normal form has blank password input and works in
         # both themes.
-        page = request(
-            opener,
-            '/server-manager/edit_machine.cgi?id='
-            + identity
-            + '&password_reset=1',
-        )
-        form = Fields(page).values
         assert (
             form.get('action') == 'reset_password'
             and form.get('password') == ''
@@ -468,7 +442,7 @@ try:
         verify_password(form['password'])
         # A real native failure must remain safe even for a nonexistent account.
         result = api(
-            opener,
+            user,
             'reset_password',
             **dict(fields, username='cloudmin_missing_account'),
         )
@@ -481,19 +455,20 @@ try:
         print(
             'PASS:',
             theme,
-            'JSON/form resets, real guest hashes, token and delegated ACL checks',
+            'Controller and form resets, real guest hashes, token and delegated ACL checks',
             flush=True,
         )
 
     # Read-only mode overrides the password grant and a writer's token.
     reader, readonly = account('authentic-theme', True)
     grants(reader, admin=0, vms=identity, password=1)
-    assert 'token' not in api(readonly, 'options')['result']
+    page = request(readonly, reset_path)
+    assert 'read-only' in page and 'token' not in Fields(page).values
     for supplied_token in ('', fields['token']):
         assert (
             'read-only'
             in api(
-                readonly, 'reset_password', **dict(fields, token=supplied_token)
+                reader, 'reset_password', **dict(fields, token=supplied_token)
             )['error']
         )
         page = request(
@@ -508,12 +483,12 @@ try:
 
     # Power and agent changes after loading the form must still be refused.
     guest.suspend()
-    assert 'must be running' in api(opener, 'reset_password', **fields)['error']
+    assert 'must be running' in api(user, 'reset_password', **fields)['error']
     guest.resume()
     guest_command('systemctl stop qemu-guest-agent')
     assert (
         'agent is not responding'
-        in api(opener, 'reset_password', **fields)['error']
+        in api(user, 'reset_password', **fields)['error']
     )
     # The editor always offers reset; only submission checks guest readiness.
     grants(user, admin=1)
@@ -522,7 +497,7 @@ try:
         if stopped:
             guest.destroy()
         expected = 'must be running' if stopped else 'agent is not responding'
-        assert expected in api(opener, 'reset_password', **fields)['error']
+        assert expected in api(user, 'reset_password', **fields)['error']
         editor = request(
             opener, '/server-manager/edit_machine.cgi?id=' + identity
         )

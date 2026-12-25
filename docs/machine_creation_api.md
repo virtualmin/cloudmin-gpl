@@ -1,32 +1,40 @@
 # Virtual machine API
 
 The UI, `cloudmin`, `api.cgi` and `api.pl` call `call_vm_api(1, action, input)`.
-Webmin authentication and module access apply to HTTP requests. Changes require
-POST and a signed `token` returned by `options`. Send a JSON object or form fields;
-responses are JSON with `version: 1` and either `result` or `error`. Check the
-response's `error` field: Webmin's CGI server returns HTTP 200 for JSON responses.
-HTTP clients must also pass Webmin's referer check: send a `Referer` from the
-same Webmin origin, or use its supported `User-Agent: Webmin` API convention.
+The remote endpoint `api.cgi` requires a [dedicated API account](#dedicated-api-accounts).
+Ordinary Webmin logins, including `root`, cannot use it. The web interface and
+local commands keep their existing permissions.
 
-Cloudmin module ACLs also apply. Delegated users can call `options` and use
-permitted power and password reset actions on their assigned virtual machine UUIDs. Their `options` response
-lists the `power`, `force`, `console`, `terminal` and `password` grants under `permissions`.
-It includes a token when any of these grants is enabled and Webmin is not in
-read-only mode. Host resources are omitted.
+Use HTTP Basic authentication over HTTPS. Open `/server-manager/api.cgi?action=options`
+directly in a browser to sign in and see the account's allowed actions, templates
+and plans. Webmin checks any referrer sent by the client. Extra path segments
+after `api.cgi` are rejected.
 
-`power` allows `start`, `shutdown`, `reboot`, `suspend`, `resume` and `autostart`.
-`force` allows `force_off` and `reset`. `password` allows `reset_password`.
-The `machines` action lists guests the caller may view. The `statistics` action
-returns history and current readings for those same UUIDs. Host statistics,
-`statistics_export` and other actions, including `power_cycle` and job history,
-require host-administrator access.
+Webmin asks for credentials with HTTP 401. After authentication, Cloudmin
+returns JSON. Use `/server-manager/api.cgi?help=` to
+list the actions available to your account, or
+`/server-manager/api.cgi?action=machines&help=` for one action. Each entry
+shows the HTTP method and parameters. Square brackets mark optional fields
+and `|` separates alternatives.
+
+You can request help with GET even for actions that require POST.
+When `help` is present, Cloudmin never runs the action or issues a token.
+
+Use the CLI option names without the leading `--`. For example, `--memory 2G` becomes `"memory":"2G"` and `--memory-limit 4G` becomes `"memory-limit":"4G"`. Use `yes` or `no` for switches and `yes=1` to confirm a destructive action. For repeated fields marked `...`, send a JSON array or repeat the form field.
+
+Send values directly in the request body. For example, use `password` where the CLI reads `--password-file`. Keep passwords out of URLs. Use resource IDs and include the current `revision` when required. The named commands can look up IDs and revisions for you. The local `cloudmin api` command reads the same fields from JSON on standard input.
+
+Changes require POST and a signed `token` returned by `options`. Send a JSON
+object or form fields. Omit `version` or set it to `1`. An empty value, zero
+or JSON `null` is invalid. Responses contain `version: 1` and either `result` or
+`error`. Check the `error` field even when the HTTP status is 200.
 
 Graphical consoles and SSH terminals have separate endpoints and permission
 checks. Tokens belong to the authenticated user and do not grant permissions.
 
-Host administrators can view, cancel or recover other administrators' jobs.
-Read-only administrators can view progress but cannot change jobs. New requests
-and repeated submissions remain tied to the user who submitted them.
+API accounts can access only their own jobs. In the web interface, host
+administrators can view, cancel or recover other administrators' jobs.
+Read-only administrators can view progress but cannot change jobs.
 
 On Pro hosts, license restrictions also apply to new changes. License management, inventory, accepted jobs, job recovery and network rollback remain available. See [License management](licensing.md) for grace periods and the actions below.
 
@@ -36,25 +44,25 @@ Actions:
 | --- | --- | --- |
 | `license` | None | Public host license status; never the key |
 | `check_license` | `token` | Rechecked license status, including any restriction |
-| `change_license` | `token`, `serial`, `license_key` | Validates and saves a replacement license |
-| `deregister_license` | `token`, `confirm=1` | Removes this host's saved license and repository credentials |
+| `change_license` | `token`, `serial`, `key` | Validates and saves a replacement license |
+| `deregister_license` | `token`, `yes=1` | Removes this host's saved license and repository credentials |
 | `ssh_keys` | Optional `key` library ID | Array of public library records, or one record when `key` is supplied |
 | `save_ssh_key` | `token`, `name`; see [Saved SSH keys](#saved-ssh-keys-pro) for creation and edit fields | Saved public record, including its revision |
-| `delete_ssh_key` | `token`, `key`, `revision`, `confirm=1` | Removes a library entry; guest access stays unchanged |
+| `delete_ssh_key` | `token`, `key`, `revision`, `yes=1` | Removes a library entry; guest access stays unchanged |
 | `download_ssh_key` | `token`, `key` | Generated private key in `private`; requires write access and, over HTTP, POST |
-| `guest_ssh_keys` | `id`, `username` | Existing account's key lines with their type, comment, options, fingerprint and guest key ID, plus a revision; requires a running virtual machine and a guest agent with SSH key support |
-| `add_guest_ssh_key` | `token`, `id`, `username`, either library `key` or `public` text | Appends public keys without replacing existing entries |
-| `remove_guest_ssh_key` | `token`, `id`, `username`, guest `key`, `revision`, `confirm=1` | Removes the exact reviewed entry; refuses Cloudmin's managed login key |
-| `machines` | Optional `id` (UUID or exact name) | Visible virtual machines sorted by name, or one matching record |
+| `guest_ssh_keys` | `id`, `user` | Existing account's key lines with their type, comment, options, fingerprint and guest key ID, plus a revision; requires a running virtual machine and a guest agent with SSH key support |
+| `add_guest_ssh_key` | `token`, `id`, `user`, either library `key` or `public-key` text | Appends public keys without replacing existing entries |
+| `remove_guest_ssh_key` | `token`, `id`, `user`, guest `key`, `revision`, `yes=1` | Removes the exact reviewed entry; refuses Cloudmin's managed login key |
+| `machines` | Optional `id`, `name`, `state`, `template`, `plan` | Visible virtual machines sorted by name, or one matching record |
 | `statistics` | Optional `id` (`host` or VM UUID), `from`, `to`, `points`, `entity` | Resource history and current readings. See [Resource statistics](statistics.md). |
-| `statistics_export` | Optional `step`, `cursor`, `limit` | Completed summaries with a resumable cursor. Host administrators only. |
-| `options` | None | Current images, storage, networks and capabilities; form token for users with write access |
+| `statistics_export` | Optional `step`, `cursor`, `limit` | Completed summaries with a resumable cursor. Dedicated API accounts need the host-wide `statistics_export` grant. |
+| `options` | Optional `id` for a dedicated account's deletion preview | Returns the caller's available choices and a form token for users with write access. |
 | `review` | Creation settings | Validated settings without creating a virtual machine |
 | `create` | Creation settings | Job ID, state and progress; repeating the same request with its token and optional `attempt` returns the existing job |
-| `status` | `job` | Job status, including jobs started by other administrators |
-| `list` | None | All owners' recent jobs and unfinished work |
+| `status` | `job` | Status of one job. Dedicated API accounts can read their own jobs. Host administrators can read any owner's jobs. |
+| `list` | None | Recent jobs and unfinished work. Dedicated API accounts see their own jobs. Host administrators see all owners. |
 | `cancel` | `job` | Request cancellation at the next safe point |
-| `cancel_cleanup` | `job`, `confirm=1` | Cancel an unfinished creation and remove its owned resources, including a guest already in software setup |
+| `cancel_cleanup` | `job`, `yes=1` | Cancel an unfinished creation and remove its owned resources, including a guest already in software setup |
 | `recover` | `job` | Check existing resources or retry failed cleanup |
 | `discard` | `job` | Abandon the remaining changes of a failed settings update after checking the original hardware definition and removing unused new disks; completed disk growth is kept |
 | `start` | `id` (virtual machine UUID) | Request startup of a stopped virtual machine |
@@ -62,19 +70,19 @@ Actions:
 | `reboot` | `id` (virtual machine UUID) | Request a guest reboot |
 | `suspend` | `id` (virtual machine UUID) | Pause a running guest, keeping its memory and devices |
 | `resume` | `id` (virtual machine UUID) | Continue a paused guest |
-| `reset` | `id` (virtual machine UUID), `confirm` (`1`) | Reset virtual hardware immediately; unsaved data can be lost |
-| `reset_password` | `id` (virtual machine UUID), `username`, `password` | Set an existing account password on a running guest with a responding agent |
+| `reset` | `id` (virtual machine UUID), `yes=1` | Reset virtual hardware immediately; unsaved data can be lost |
+| `reset_password` | `id` (virtual machine UUID), `user`, `password` | Set an existing account password on a running guest with a responding agent |
 | `power_cycle` | `id` (virtual machine UUID) | Job: wait for a clean shutdown, then start with the saved settings; never force power off |
-| `force_off` | `id` (virtual machine UUID), `confirm` (`1`) | Immediately power off an active virtual machine, including a paused guest or one stuck shutting down |
-| `autostart` | `id` (virtual machine UUID), `enabled` (`0` or `1`) | Save whether a persistent virtual machine starts at host boot |
+| `force_off` | `id` (virtual machine UUID), `yes=1` | Immediately power off an active virtual machine, including a paused guest or one stuck shutting down |
+| `autostart` | `id` (virtual machine UUID), `autostart=yes` or `autostart=no` | Save whether a persistent virtual machine starts at host boot |
 | `snapshots` | Optional `id` (virtual machine UUID) | Snapshot history and revision for one virtual machine, or host inventory |
-| `snapshot_create` | `id`, `revision`, `label`, optional `description`, `mode`, `shutdown`, `restart` | Queued snapshot job; `mode` defaults to `prepared`. `shutdown=1` permits a clean shutdown if the agent is unavailable; `restart=1` starts the virtual machine after success. Explicit `unprepared` remains available to API clients |
-| `snapshot_restore` | `id`, `revision`, `snapshot`, `confirm` (`1`), optional `shutdown`, `restart` | Queued restore job; a running virtual machine requires `shutdown=1`. It stays stopped unless `restart=1` |
-| `snapshot_delete` | `id`, `revision`, `snapshot`, `confirm` (`1`) | Queued deletion; file layers are merged and saved LVM volumes are removed |
+| `snapshot_create` | `id`, `revision`, `label`, optional `desc`, `mode`, `shutdown`, `restart` | Queued snapshot job; `mode` defaults to `prepared`. `shutdown=1` permits a clean shutdown if the agent is unavailable; `restart=1` starts the virtual machine after success. Explicit `unprepared` remains available to API clients |
+| `snapshot_restore` | `id`, `revision`, `snapshot`, `yes=1`, optional `shutdown`, `restart` | Queued restore job; a running virtual machine requires `shutdown=1`. It stays stopped unless `restart=1` |
+| `snapshot_delete` | `id`, `revision`, `snapshot`, `yes=1` | Queued deletion; file layers are merged and saved LVM volumes are removed |
 
 ### Machine inventory
 
-`machines` allows GET and needs no token. With no `id`, it returns an array sorted by name. With an exact name or UUID, it returns one record. Missing and inaccessible guests return the same error. Ambiguous names require a UUID.
+`machines` accepts GET without a token. It returns an array sorted by name. Use `id` for a UUID and `name` for an exact name. Either field on its own returns one record. Missing and inaccessible guests return the same error. Repeat `name` or `id` to match any of those values. Different filters must all match. Filter by `state`, `template` or `plan` to narrow the list.
 
 Records contain `id` (UUID), `name`, `state` (`running`, `stopped` or `paused`), `cpus`, `memory_mib`, total writable `disk_gib`, `addresses` and a boolean `autostart`. A missing disk measurement is `null`. When known, `template` and `plan` contain their names and `created` contains the creation Unix timestamp. Private domain XML, credentials and job requests are excluded.
 
@@ -120,24 +128,24 @@ transactions. A confirmed removal cannot be undone with `bridge_rollback`.
 
 ### Host storage
 
-Storage reads require host administrator access. Reviews and changes also require manage access, a signed `token` and a session with read-only mode disabled. HTTP clients must use POST for reviews and changes. The `storage` action allows GET without a token. The root CLI supplies the token automatically. All storage actions finish before returning a result.
+Storage reads require host administrator access or the host-wide `storage` grant. Dedicated API accounts need the matching host-wide grant for each change and its review. Reviews and changes also require a signed `token` and a writable session. HTTP clients must use POST for reviews and changes. The `storage` action allows GET without a token. The root CLI supplies the token automatically. All storage actions finish before returning a result.
 
 | Action | Input | Result |
 | --- | --- | --- |
 | `storage` | None | Active and inactive pools, volume ownership, revisions, storage totals and unregistered groups in `lvm_groups`; group discovery errors appear in `lvm_group_error` |
-| `register_pool` | `name`, `type` (`dir`, `netfs` or `logical`), `path` or `group`, `server` and `export` for NFS, optional `autostart` (`0` or `1`), `token` | Newly registered pool |
-| `pool_start`, `pool_stop` | `id`, `revision`, `token` | Updated directory or NFS pool |
-| `pool_autostart` | `id`, `revision`, `enabled` (`0` or `1`), `token` | Updated directory or NFS pool |
+| `register_pool` | `name`, `path` or `group`, `server` and `export` for NFS, optional `autostart` (`0` or `1`), `token` | Newly registered pool |
+| `pool_start`, `pool_stop` | `pool`, `revision`, `token` | Updated directory or NFS pool |
+| `pool_autostart` | `pool`, `revision`, `enabled` (`0` or `1`), `token` | Updated directory or NFS pool |
 | `volume_review` | `pool`, `volume`, `token` | Volume identity, `usage.owners`, `usage.reason` and a deletion `revision` when allowed |
-| `delete_volume` | `pool`, `volume`, `revision`, `confirm=1`, `token` | Deleted volume record |
-| `pool_review` | `id`, optional `stop` (`0` or `1`), `token` | Pool identity, `stop_required`, `usage.owners`, `usage.reason` and current `revision` |
-| `unregister_pool` | `id`, `revision`, `confirm=1`, optional `stop` (`0` or `1`), `token` | Removed registration record; its data remains intact |
+| `delete_volume` | `pool`, `volume`, `revision`, `yes=1`, `token` | Deleted volume record |
+| `pool_review` | `pool`, optional `stop` (`0` or `1`), `token` | Pool identity, `stop_required`, `usage.owners`, `usage.reason` and current `revision` |
+| `unregister_pool` | `pool`, `revision`, `yes=1`, optional `stop` (`0` or `1`), `token` | Removed registration record; its data remains intact |
 
 Identify pools by their UUID from `storage` and volumes by their exact name within the pool. The CLI also accepts a pool name if it identifies exactly one pool, including LVM-thin destinations such as `guests/thin`.
 
-LVM registration uses an existing volume group. It does not create a group or format disks. The raw API disables startup with the host unless `autostart=1` is supplied. The CLI command `create-pool` enables it by default; use `--no-autostart` to disable it.
+LVM registration uses an existing volume group. It does not create a group or format disks. New pools start with the host by default. Use `autostart=no` or `--no-autostart` to disable this.
 
-Before deleting a volume or unregistering a pool, request a review. Send the returned `revision` with `confirm=1` in the removal request. Reviews report references and any reason removal is blocked without changing storage. Cloudmin repeats the checks under the host lock before making changes. References from running or stopped guests, saved states, snapshots, imported images and dependent disks block removal. Pending operations and references that cannot be checked also block it.
+Before deleting a volume or unregistering a pool, request a review. Send the returned `revision` with `yes=1` in the removal request. Reviews report references and any reason removal is blocked without changing storage. Cloudmin repeats the checks under the host lock before making changes. References from running or stopped guests, saved states, snapshots, imported images and dependent disks block removal. Pending operations and references that cannot be checked also block it.
 
 Unregistering removes the saved directory, NFS or parent LVM pool definition from libvirt. Files, logical volumes, volume groups and thin pools are preserved. LVM-thin destinations cannot be unregistered separately.
 
@@ -200,11 +208,10 @@ after the snapshot operation succeeds; recovery retries a failed startup without
 repeating the disk operation.
 See [snapshot help](../help/snapshots.html) for preparation and restore behavior.
 
-`reset_password` runs synchronously and returns `id`, `name` and `action` after the agent accepts the change. It requires the separate `password` grant or host administrator access, plus a signed token. It refuses stopped guests and unavailable agents. Passwords are neither logged nor kept in job records; failed calls do not return raw agent errors. This changes only the guest account password, not SSH authentication settings. Send the password in the POST body or CLI standard input, never in a URL or command argument.
+`reset_password` runs synchronously and returns `id`, `name` and `action` after the agent accepts the change. API accounts need the `reset_password` grant and a signed token. The web interface requires the `password` grant or host administrator access. It refuses stopped guests and unavailable agents. Passwords are neither logged nor kept in job records; failed calls do not return raw agent errors. This changes only the guest account password, not SSH authentication settings. Send the password in the POST body or CLI standard input, never in a URL or command argument.
 
 Lifecycle actions return `id`, `name` and `action` after libvirt accepts the
-request. Shutdown and reboot finish asynchronously. These controls apply to
-the host's virtual machines and require a Webmin user with write access to Cloudmin.
+request. Shutdown and reboot finish asynchronously. API accounts need the corresponding action grant and access to the virtual machine.
 The overview uses the same API and records changes in Webmin's action log.
 
 Use `force_off` only when a clean shutdown cannot complete. It does not delete
@@ -239,13 +246,18 @@ Resubmitting an existing creation attempt keeps its original settings.
 Changing the virtual machine name, image or installation source requires a new
 attempt after failure and cleanup, or a fresh form for a separate creation request.
 
-`options.presets` lists saved `template` and `plan` entries and their default IDs.
+For local root requests, `options.presets` lists saved `template` and `plan` entries and their default IDs.
 Pass `template` and/or `plan` to `review` or `create` to fill omitted settings.
 Explicit fields take precedence, including empty values and zero, except that
-`require_fqdn=0` cannot disable an enabled template hostname requirement. API calls do
+`require-fqdn=0` cannot disable an enabled template hostname requirement. Local root calls do
 not automatically select the UI's default template or plan. Submit passwords,
 virtual machine names, hostnames and static guest addresses separately. Presets
 do not store passwords, license credentials or individual guest identities.
+
+A request that names a template can omit `pool` and `network`. For each one the
+template leaves on Automatic, Cloudmin prefers the resource named `default` and
+otherwise uses the first available one. A request without a template must
+supply both.
 
 Template and plan editors accept repeated saves from an earlier form, including
 one restored with browser Back. The latest submission replaces the displayed
@@ -262,7 +274,7 @@ list skips package installation. An explicit ISO source omits inherited guest
 software setup.
 
 Templates expose **Require fully qualified hostname** under **Basic settings**.
-The setting is `require_fqdn`, with `1` requiring a hostname such as
+The API option is `require-fqdn`, with `1` requiring a hostname such as
 `host.example.com` and `0` allowing short names. An unset value inherits Default
 Template, which initially allows short names. Virtualmin always requires a
 qualified hostname, regardless of this setting or the template name. Supply it
@@ -289,22 +301,22 @@ names receive a numeric suffix. A manually changed name or a copy's chosen name
 stays fixed. Default Template is never automatically renamed.
 
 Guest setup accepts `packages` (up to 200 whitespace-separated package
-names, at most 8,192 characters), `before_script` and `after_script` (up to 16,384
+names, at most 8,192 characters), `before-script` and `after-script` (up to 16,384
 characters each). Package names cannot be options, URLs, paths or wildcards.
 
 Custom scripts require Cloudmin Pro through the UI, JSON API and CLI. Cloudmin GPL can install guest packages and either Virtualmin edition; Virtualmin Pro still needs its own license.
 
-In GPL, set `*_mode=none` to clear a script. Creation rejects inherited active scripts before allocating resources. After Pro is removed, templates remain readable: you can keep their scripts unchanged while editing other settings, or explicitly clear them.
+In GPL, set `before-script-mode=none` or `after-script-mode=none` to clear a script. Creation rejects inherited active scripts before allocating resources. After Pro is removed, templates remain readable: you can keep their scripts unchanged while editing other settings, or explicitly clear them.
 
-Each script also accepts a `_mode` field (`none`, `file` or `inline`) and a
-`_path` field for an absolute path on the Cloudmin host. For example, use
-`before_script_mode=file` with `before_script_path=/srv/scripts/prepare.sh`.
+Each script also accepts a `-mode` field (`none`, `file` or `inline`) and a
+`-path` field for an absolute path on the Cloudmin host. For example, use
+`before-script-mode=file` with `before-script-path=/srv/scripts/prepare.sh`.
 Without a mode, a supplied path selects `file`, a script body selects `inline`,
 and neither selects `none`. Only the selected source is used. File reads follow
 the Webmin user's global file access permissions and configured Unix user.
 Files must be regular UTF-8 text files of at most 16 KiB. Templates save paths;
 creation reads their contents before submitting the job. Workers use the saved contents.
-If `_mode` is omitted, an explicit body or path overrides the template's script source.
+If `-mode` is omitted, an explicit body or path overrides the template's script source.
 
 The guest uses apt-get, dnf or zypper and its configured repositories;
 Cloudmin does not translate package names between distributions or upgrade
@@ -336,20 +348,20 @@ They can explicitly change users, for example with
 Do not embed passwords or license credentials in reusable scripts.
 
 Virtualmin options are `software` (`none`, `virtualmin-gpl`, `virtualmin-pro`),
-`virtualmin_bundle` (`LAMP` or `LEMP`), `virtualmin_type` (`full` or `mini`),
-`virtualmin_postgres` (`0` or `1`), `virtualmin_ssl` (`0` or `1`) and
-`webmin_register` (`0` or `1`). Defaults are LAMP, full installation, no PostgreSQL,
+`virtualmin-bundle` (`LAMP` or `LEMP`), `virtualmin-type` (`full` or `mini`),
+`virtualmin-postgres` (`0` or `1`), `virtualmin-ssl` (`0` or `1`) and
+`webmin-register` (`0` or `1`). Defaults are LAMP, full installation, no PostgreSQL,
 hostname certificates enabled and Servers Index registration enabled. Supply
-`virtualmin_serial` and `virtualmin_key` on each Pro `create` request. These
+`serial-number` and `license-key` on each Pro `create` request. These
 credentials never appear in presets, review responses, public jobs or seeds.
 
 When **Enable Virtualmin installation?** is disabled in Module Configuration (`virtualmin_enabled=0`), `review` and `create` reject requests to install Virtualmin. Templates that select Virtualmin directly or inherit it from Default Template are also blocked, even if the request overrides `software`. Re-enable the setting to use them.
 
 This setting does not affect package installation or setup scripts. Jobs submitted before it changed keep their settings.
 
-Set `webmin_register` to `1` in a template or creation request to add the guest to the host's Webmin Servers Index after installation. Registration saves the initial guest username and password in the host's protected Servers Index configuration. The setup job deletes its copy of the password when setup ends. Cloudmin excludes its changes to these login files from file-change and undo logs. Without a saved password, Servers Index asks for the guest login and remembers it for the browser session.
+Set `webmin-register` to `1` in a template or creation request to add the guest to the host's Webmin Servers Index after installation. Registration saves the initial guest username and password in the host's protected Servers Index configuration. The setup job deletes its copy of the password when setup ends. Cloudmin excludes its changes to these login files from file-change and undo logs. Without a saved password, Servers Index asks for the guest login and remembers it for the browser session.
 
-Only the host's `root` Webmin login can register guests or open Cloudmin's Webmin tab. Servers Index permissions still apply. Requests by other users force `webmin_register` to `0` and retain no proxy password.
+Only the host's `root` Webmin login can register guests or open Cloudmin's Webmin tab. Servers Index permissions still apply. Requests by other users force `webmin-register` to `0` and retain no proxy password.
 
 The `software_webmin` phase registers Webmin after installation. A registration failure leaves the job complete with a `webmin_warning`. Retry by choosing **Open embedded Webmin** on **Remote Access → Webmin**.
 
@@ -394,16 +406,21 @@ or plan does not change that job. Reusing its token and attempt ID with the orig
 preset IDs returns the existing job. Changing either preset ID requires a new attempt
 after failure and cleanup, or a fresh token for a separate creation request.
 
-Creation settings: `install_source` (`cloud`, the default, or `iso`), `name`,
-`image` (Image Manager job ID or `catalogue:<id>`), `pool` (pool UUID), `cpus`, `memory_mib`,
-`disk_gib`, `network` (key from `options`), `start`, and `autostart`.
-Cloud images also use `username` and `ssh_keys` (one public key per line),
+Over HTTPS, `create` and `review` accept `name`, `password`, `ssh-key`, `template`, `plan`, `serial-number`, `license-key` and `attempt`. The assigned template and plan supply the guest settings and resource limits.
+
+Local root requests can also specify `install-source` (`cloud` by default, or `iso`),
+`image` (Image Manager job ID or `catalogue:<id>`), `pool` (pool UUID), `cpus`, `memory`,
+`disk`, `network` (key from `options`), `start`, and `autostart`.
+Local `create` and `review` default to `start=yes` even if the template specifies `start=no`. Send `start=no` to leave the guest stopped. Over HTTPS, the template controls whether the guest starts.
+Cloud images also use `username` and `ssh-key` (one public key per line),
 as described below.
 
-`options.catalogue_images` lists enabled images for the host architecture, with
-IDs such as `catalogue:rocky-linux-10` and a `downloaded` flag. The built-in Default
-Template selects this Rocky Linux 10 cloud image. `options.images` retains ready
-imports for clients using image job IDs.
+`options.catalogue_images` lists enabled images for the host architecture.
+The built-in Default Template selects `catalogue:rocky-linux-10`.
+`options.images` lists ready imports by image job ID. Remote accounts need
+the `images` grant for both lists. Each entry over HTTPS contains only
+`id`, `name`, `format` and `architecture`. Local catalogue entries also
+include a `downloaded` flag.
 
 A catalogue selection saves its download metadata at submission. Before disk
 allocation, the worker reuses a verified matching import or downloads into the
@@ -417,7 +434,7 @@ creation without allocating guest resources. Cancelling a creation does not canc
 its shared import; Image Manager controls that import separately. Cached images
 are not automatically refreshed when a publisher replaces a file at the same URL.
 
-With `install_source=iso`, `image` must identify an ISO import or catalogue entry. Creation
+With `install-source=iso`, `image` must identify an ISO import or catalogue entry. Creation
 allocates an empty system disk of at least 1 GiB, using QCOW2 for file pools or raw for LVM.
 It mounts the shared ISO in the read-only CD/DVD drive and boots from that drive before the system disk.
 Use **Remote Access → Graphical console** to install the OS, then eject the ISO or set the system
@@ -464,9 +481,9 @@ faster lifecycle check with nonbootable test media.
 
 ### Cloud-image account settings
 
-The following account settings apply to `install_source=cloud`.
+The following account settings apply to `install-source=cloud`.
 
-`auth_type` selects `keys` (default), `password`, or `both`. Supply `ssh_keys` for
+`auth-type` selects `keys` (default), `password`, or `both`. Supply `ssh-key` for
 key authentication and `password` for password authentication. `username` may
 be `root`; other initial users get sudo access. Password authentication enables console and SSH login.
 
@@ -483,13 +500,7 @@ Responses never contain passwords or hashes; review reports `password_set`.
 The hash is removed from the job record when creation finishes, but remains in
 the guest's cloud-init seed to initialize the account on first boot.
 
-Memory and disk values may include decimals. Without unit selectors, `memory_mib`
-uses MiB and `disk_gib` uses GiB. The optional `memory_mib_units` and `disk_gib_units`
-fields override these units with a byte multiplier: 1, 1024, 1048576, 1073741824,
-1099511627776, or 1125899906842624. Memory entered in GiB or larger units rounds
-to the nearest whole MiB. Values in MiB or smaller units must equal a whole
-number of MiB. Disk sizes round up to a 512-byte sector. Review returns
-normalized MiB and GiB values.
+`memory` and `memory-limit` use MiB and `disk` uses GiB by default. You can include a unit, such as `2G`, `1.5GiB` or `512MiB`. Memory must resolve to a whole number of MiB. Disk sizes round up to a 512-byte sector. Responses keep explicit units in fields such as `memory_mib` and `disk_gib`.
 
 New guests reserve a CPU maximum of twice the requested count, capped at the host's logical CPU count. Only the requested CPUs start online in QEMU. Q35 and ARM virt guests also receive 16 PCIe root ports, shared by initial devices and later additions. These definitions do not allocate extra CPUs or memory to the guest.
 
@@ -497,8 +508,8 @@ The read-only SCSI CD/DVD drive holds the selected installer ISO. For cloud imag
 
 The initial memory maximum equals the requested allocation. Live balloon adjustment can reduce that allocation or restore it up to the maximum. A higher maximum can be saved while running and takes effect after a full shutdown and start. DIMM hotplug, `<maxMemory>` and its NUMA setup are not used in this implementation.
 
-Optional settings: `firmware` (`auto`, `efi`, `bios`), `hostname`, `description`,
-`mac`, `address_mode` (`dhcp` or `static`), `ipv4`, `ipv6` (CIDR notation),
+Optional settings: `firmware` (`auto`, `efi`, `bios`), `hostname`, `desc`,
+`mac`, `address-mode` (`dhcp` or `static`), `ipv4`, `ipv6` (CIDR notation),
 `gateway4`, `gateway6`, and `dns` (space- or comma-separated server addresses).
 
 Known guest limitation: Rocky Linux 10 with cloud-init 24.4 leaves automatic addressing enabled for an omitted IP family in a static configuration. An IPv6-only request can acquire IPv4 through DHCP; an IPv4-only request can acquire IPv6 through router advertisements. This affects both creation and prepared cloning. Dual-stack static settings passed live tests.
@@ -590,26 +601,28 @@ For an older guest without spare PCIe ports, shut down once and select **Add CPU
 
 A defined CPU maximum does not guarantee live CPU support for that machine type. If libvirt reports that CPU hotplug is unsupported, change the count while stopped. `settings.live_limits.min_cpus` reports the minimum count allowed by the running guest's non-removable CPUs. A lower count is saved for the next full shutdown and start; CPUs added while running can still be removed when libvirt and the guest support it.
 
-Read `settings` with `id` (the virtual machine UUID) to obtain its saved configuration,
-`revision`, disks, interfaces, storage pools and networks. `attachable_volumes` contains unused writable disk choices; `images` contains ready imports that can be cloned. Disk records include a display `role` when Cloudmin recognizes the original system or cloud-init disk. CD/DVD records include `media_state`: `empty`, `inserted`, or `different` when the running drive no longer matches the saved one. No XML or console
-password is returned. Each change requires the current `revision` and a signed
+Pass the virtual machine UUID in `id` to `settings` to read its saved configuration, `revision`, disks and interfaces. Remote clients can request host inventory through `options` with the corresponding `pools`, `networks` or `images` grant. Local `settings` also lists pools, networks, unused writable disks in `attachable_volumes` and ready imports in `images`.
+
+Disk records include a display `role` when Cloudmin recognizes the original system or cloud-init disk. CD/DVD records include `media_state` with a value of `empty`, `inserted`, or `different` when the running drive no longer matches the saved one. Cloudmin omits the XML and console password.
+
+Each change requires the current `revision` and a signed
 `token` from `options`. A stale revision is rejected. Keep the same token and
 optional attempt ID when resubmitting an operation. Changed input requires
 a new attempt after failure and cleanup, or a new token for a separate operation.
 
 | Action | Additional input | Behavior |
 | --- | --- | --- |
-| `update` | `cpus`, `memory_mib`, optional `cpu_limit`, `memory_limit_mib`, `enable_live`, `description`, `boot`, `bootmenu`, `changes` | Applies resource and hardware edits in one job. Known next-start resource and boot changes are saved while running; hardware expansion still requires a stopped guest |
-| `add_disk` | `pool`, plus `disk_gib` or `image` | Creates and attaches an empty disk or an independent clone of the imported image. File pools use QCOW2; LVM pools use raw. With `image`, omitted `disk_gib` keeps its original capacity; shrinking is rejected |
+| `update` | `cpus`, `memory`, optional `cpu-limit`, `memory-limit`, `enable-live`, `desc`, `boot`, `bootmenu`, `changes` (local only) | Applies resource and hardware edits in one job. Known next-start resource and boot changes are saved while running; hardware expansion still requires a stopped guest |
+| `add_disk` | `pool`, plus `disk` or `image` | Creates and attaches an empty disk or an independent clone of the imported image. File pools use QCOW2; LVM pools use raw. With `image`, omitted `disk` keeps its original capacity; shrinking is rejected |
 | `attach_disk` | `pool`, `volume` | Attaches an existing, unused raw/QCOW2 volume. Refuses QCOW2 disks with backing files, external data files, encryption, or unreadable or unsupported headers |
 | `detach_disk` | `target`, such as `vdc` | Detaches the disk and keeps its data |
-| `delete_disk` | `target` | Detaches and permanently deletes one managed disk while keeping the virtual machine; the editor confirms with a Delete button, and this action cannot be included in `update.changes` |
-| `grow_disk` | `target`, `disk_gib` | Grows to the specified total capacity. Never shrinks. Refuses disks whose detected format differs from the format in the VM configuration |
+| `delete_disk` | `target`, `yes=1` | Detaches and permanently deletes one managed disk while keeping the virtual machine; the editor confirms with a Delete button, and this action cannot be included in `update.changes` |
+| `grow_disk` | `target`, `disk` | Grows to the specified total capacity. Never shrinks. Refuses disks whose detected format differs from the format in the VM configuration |
 | `add_interface` | `network`, optional `mac` | Adds a virtio NIC; generates a MAC if omitted |
-| `update_interface` | `mac`, optional `network`, `link` (`up`/`down`), `inbound_kib`, `outbound_kib` | Changes the source network/bridge, link state or average bandwidth limits in KiB/s; zero removes a limit. Live source switching depends on the libvirt network backend |
+| `update_interface` | `mac`, optional `network`, `link` (`up`/`down`), `inbound-kib`, `outbound-kib` | Changes the source network/bridge, link state or average bandwidth limits in KiB/s; zero removes a limit. Live source switching depends on the libvirt network backend |
 | `remove_interface` | `mac` | Removes the selected NIC |
 | `change_media` | `target`, `pool`, `volume` | Inserts a managed ISO into an existing CD/DVD drive; an empty `volume` ejects it without removing the drive. Refused while the running drive differs from the saved one; shut down first |
-| `delete` | `confirm_name`, optional `disks`, `shutdown`, `history_revision` | Removes the virtual machine and only the selected disk targets; `shutdown=1` allows stopping it according to the disk selection |
+| `delete` | `confirm-name`, `yes=1`, optional `disk`, `shutdown`, `history-revision` | Removes the virtual machine and only the selected disk targets; `shutdown=1` allows stopping it according to the disk selection |
 
 New disk filenames include the virtual machine name, disk role and a unique job identifier. Existing files are not renamed. Libvirt domain XML remains the source of disk attachment information.
 
@@ -626,11 +639,11 @@ cloudmin modify-system --id VM_UUID --cpus 2 --memory 4G
 `boot` is `disk:TARGET` or `nic:MAC`; it makes that device first and replaces the
 previous boot order. An omitted or empty value preserves the order. `bootmenu`
 is `0` or `1`; omitting it preserves the saved value. Firmware and machine type are preserved. Existing CPU topology, pinning and NUMA settings are preserved. CPU counts can change within the existing maximum without rewriting the topology. Fields tied to individual CPU settings or memory devices, and maximums tied to custom layouts, remain read-only; `settings.resource_locks` identifies them. Unrelated edits remain available. Memory and disk fields accept
-the unit selectors documented above.
+the size suffixes documented above.
 
-`update` accepts up to 128 hardware edits in `changes`. Each entry contains an
+Local `update` requests accept up to 128 hardware edits in `changes`. Each entry contains an
 `action` from the disk or interface operations above, except `delete_disk`, and its additional fields.
-For example, `"changes":[{"action":"grow_disk","target":"vda","disk_gib":20},
+For example, `"changes":[{"action":"grow_disk","target":"vda","disk":20},
 {"action":"add_interface","network":"network:NETWORK_UUID"}]` grows a disk and
 adds a NIC in the same job as the resource edits. A device may be changed only
 once in the list. Unchanged sizes and network selections are skipped.
@@ -651,13 +664,13 @@ libvirt's inventory are not discoverable. Disk growth does not expand guest
 partitions or filesystems. Changing NICs does not rewrite the guest's network
 configuration or cloud-init seed.
 
-The editor's Delete button confirms the selected disks without asking for the virtual machine name. API and CLI callers supply the exact name in `confirm_name`. Pass `shutdown=1` to permit stopping a running virtual machine; otherwise it must already be stopped. When any writable disk is kept, Cloudmin waits up to two minutes for a clean shutdown. When every writable disk is selected for deletion, it powers off immediately. Keeping read-only media, such as a cloud-init seed or ISO, does not require a clean shutdown. Both live and saved disk attachments are checked. A failed or timed-out stop leaves the definition and disks intact; a delayed clean shutdown may still finish. Configuration and disk ownership are checked again after stopping.
+To delete a virtual machine, send `yes=1` and its exact name in `confirm-name`. The named CLI command checks the name for you. Pass `shutdown=1` to permit stopping a running virtual machine; otherwise it must already be stopped. When any writable disk is kept, Cloudmin waits up to two minutes for a clean shutdown. When every writable disk is selected for deletion, it powers off immediately. Keeping read-only media, such as a cloud-init seed or ISO, does not require a clean shutdown. Both live and saved disk attachments are checked. A failed or timed-out stop leaves the definition and disks intact; a delayed clean shutdown may still finish. Configuration and disk ownership are checked again after stopping.
 
-`disks` is an array of attached target
-names, or a comma-separated string for form clients. Omitting it keeps every
+`disk` accepts an array of attached target
+names or a repeated form field. Omitting it keeps every
 disk, including the cloud-init seed. Deleting a selected disk also removes its private snapshot layers and branches. Layers needed by kept disks, other guests, other storage volumes or imported images remain. The plan records file identities and deletes child layers before their backing files, so recovery can finish an interrupted deletion without expanding its scope.
 
-Libvirt removes the virtual machine's snapshot and backup checkpoint metadata when undefining it. Kept disks retain their complete chains, but the deleted virtual machine's snapshot list is no longer available. Snapshot and checkpoint changes are checked before stopping and before undefining the virtual machine. Clients can pass `settings.history_revision` as `history_revision` with `delete` to detect history changes since opening the form; the editor does this automatically. Active disk jobs and interrupted snapshot merges must finish first.
+Libvirt removes the virtual machine's snapshot and backup checkpoint metadata when undefining it. Kept disks retain their complete chains, but the deleted virtual machine's snapshot list is no longer available. Snapshot and checkpoint changes are checked before stopping and before undefining the virtual machine. Clients can pass `settings.history_revision` as `history-revision` with `delete` to detect history changes since opening the form; the editor does this automatically. Active disk jobs and interrupted snapshot merges must finish first.
 
 Selected volumes are checked before undefining the virtual machine and again before removal. Libvirt removes the UEFI variable store; Cloudmin removes its managed guest SSH keys. The confirmation page lists
 attached disks and leaves deletion unchecked by default.
@@ -676,7 +689,7 @@ manual inspection instead of adopting an unrecorded file.
 
 ## Full virtual machine cloning
 
-Host administrators can call `clone_options` with `{ "id": "source-uuid" }` to obtain the source revision, resources and available templates, plans, storage and networks. Submit `clone` with that `id`, `revision`, a new `name`, and the normal form `token` and `attempt`. The root CLI supplies a token when omitted:
+Host administrators can call `clone_options` with `{ "id": "source-uuid" }` to obtain the source revision, resources and available templates, plans, storage and networks. Submit `clone` with that `id`, `revision`, `new-name`, and the normal form `token` and `attempt`. The root CLI supplies a token when omitted:
 
 ```sh
 cloudmin clone-system --id SOURCE-UUID --new-name copy.example.com --mode prepared --username cloudmin --auth-type keys --ssh-keys-file /root/guest-public-keys --no-start
@@ -684,15 +697,15 @@ cloudmin clone-system --id SOURCE-UUID --new-name copy.example.com --mode prepar
 
 Both clone modes require libguestfs, its Perl bindings, bsdtar and exactly one Linux installation that libguestfs can inspect. The worker changes only independent disk copies, with networking disabled.
 
-`clone_mode` defaults to `prepared`. This mode also requires YAML::XS 0.69 or later, enabled cloud-init and one network interface. It prepares a new guest identity before boot. `unchanged` requires `confirm_unchanged: 1`, `start: 0` and `autostart: 0`. It keeps guest settings and leaves the copy stopped, but still resets the host ID and removes copied Virtualmin Pro credentials.
+`mode` defaults to `prepared`. This mode also requires YAML::XS 0.69 or later, enabled cloud-init and one network interface. It prepares a new guest identity before boot. `unchanged` requires `confirm-unchanged: 1`, `start: 0` and `autostart: 0`. It keeps guest settings and leaves the copy stopped, but still resets the host ID and removes copied Virtualmin Pro credentials.
 
-`template` supplies access, network and boot defaults, including `require_fqdn`. Installation media and software setup settings are ignored. `plan` supplies resources. Without these selections, Cloudmin uses the source's CPU, memory, first-disk size, pool and network. The usual credential, hostname, static-address and size fields can override defaults. Disks cannot shrink. `host_ssh_key` controls managed SSH access for prepared clones and defaults to the module setting.
+`template` supplies access, network and boot defaults, including `require-fqdn`. Installation media and software setup settings are ignored. `plan` supplies resources. Without these selections, Cloudmin uses the source's CPU, memory, first-disk size, pool and network. The usual credential, hostname, static-address and size fields can override defaults. Disks cannot shrink. `host-ssh-key` controls managed SSH access for prepared clones and defaults to the module setting.
 
 For a running source, the guest agent freezes filesystem writes while Cloudmin takes a temporary snapshot. File disks use external overlays. LVM disks keep writes on the original volumes; Cloudmin briefly pauses the guest to create native snapshots and copies those. Set `shutdown: 1` to shut the source down cleanly and restart it after copying instead. This is required for sources that mix file and LVM disks.
 
-`nvram_mode` defaults to `fresh` for a running source. Libvirt creates new UEFI variables without copying the source's firmware boot entries. A stopped source or `shutdown: 1` defaults to `copy`. Selecting `copy` for a running source requires `shutdown: 1`.
+`nvram-mode` defaults to `fresh` for a running source. Libvirt creates new UEFI variables without copying the source's firmware boot entries. A stopped source or `shutdown: 1` defaults to `copy`. Selecting `copy` for a running source requires `shutdown: 1`.
 
-`clone_options` returns `tpm: 1` for a supported libvirt-managed software TPM 2.0 guest. A running source requires `shutdown: 1`. If it has UEFI variables, use `nvram_mode: "copy"`. Cloudmin copies the TPM state to the clone's own libvirt directory before restarting the source.
+`clone_options` returns `tpm: 1` for a supported libvirt-managed software TPM 2.0 guest. A running source requires `shutdown: 1`. If it has UEFI variables, use `nvram-mode: "copy"`. Cloudmin copies the TPM state to the clone's own libvirt directory before restarting the source.
 
 Encrypted or custom TPM storage, physical TPMs and externally managed TPMs are not supported. Both clone modes reject encrypted root disks that libguestfs cannot inspect. Keep a recovery key for encrypted disks in case changed hardware or guest settings prevent automatic unlocking.
 
@@ -702,7 +715,7 @@ File and standard LVM pools must have room for full disk capacities and temporar
 
 Writable disks must be private raw or QCOW2 files, or managed LVM volumes. Before copying, Cloudmin compares the detected disk format with the format in the VM configuration. ISO media count as raw during this check. Other format mismatches are refused because copying a disk in the wrong format could read host files. The result has no backing files.
 
-Both clone modes replace Virtualmin Pro credentials in the license file and repository authentication files with `CLONE_REQUIRES_LICENSE`. They also clear cached license status before the clone can boot. `confirm_license: 1` acknowledges this. Pro packages and repository channels stay in place. Add a separate Pro license or downgrade manually to GPL to restore repository updates.
+Both clone modes replace Virtualmin Pro credentials in the license file and repository authentication files with `CLONE_REQUIRES_LICENSE`. They also clear cached license status before the clone can boot. `confirm-license: 1` acknowledges this. Pro packages and repository channels stay in place. Add a separate Pro license or downgrade manually to GPL to restore repository updates.
 
 Virtualmin on the source must support `change_licence()` offline mode. Otherwise, cloning fails before defining the new virtual machine. Cloudmin checks the source's creation journal and the copied guest's installed Pro directory to determine its edition. The template name does not affect this check.
 
@@ -715,7 +728,7 @@ Live tests are in `t/live`:
 - `check-clones.py` checks identity, boot, multiple disks, source preservation, cancellation and recovery.
 - `check-clone-tpm.py` tests TPM-bound LUKS unlocking in the source and clones after reboot, and confirms that a fresh TPM cannot unlock a copy.
 - `check-clone-tpm-failures.pl` checks TPM cleanup after failure, cancellation and an interrupted worker.
-- `check-clone-access.py` checks HTTP permissions and form validation.
+- `check-clone-access.py` checks controller permissions and form validation.
 - `check-clone-storage.pl` checks independent raw/QCOW2 disk copies.
 - `check-disk-format.py` checks that raw disks with QCOW2 headers pointing to host files cannot be backed up, cloned, captured, grown or attached.
 - `check-clone-pools.py` checks filesystem and NFS pools on a disposable test virtual machine.
@@ -730,28 +743,29 @@ The virtual machine API also runs full backup, inspection and restore jobs. See 
 
 ## Saved SSH keys (Pro)
 
-All SSH key actions require Pro and host administrator access. Read-only
-sessions can list public keys but cannot download private keys or make changes.
-Changes and private-key downloads require a token and, over HTTP, POST.
+SSH key actions require Pro. Host administrators can manage library and guest keys.
+Dedicated API accounts need the grant for each action. Library grants require access to all virtual machines.
+Read-only sessions can list public keys. Changes and private-key downloads require a writable session.
+They also require a token and, over HTTP, POST.
 The local CLI supplies the token automatically. Deleting a library entry leaves
 keys on existing virtual machines and in templates unchanged.
 
 To create an entry with `save_ssh_key`, send `source=generate`, `source=public`
-or `source=private`. The default is `public`. For generation, `type` accepts
+or `source=private`. The default is `generate`. For generation, `type` accepts
 `ed25519` (the default) or `rsa`. For imports, send the key text in `data`.
 Imported private keys must be unencrypted; only their public key is saved.
 
 To edit an entry, send its library ID as `key`, its current `revision`, and
 its `name`. Only the name and automatic setting can change; omit `source`,
-`type` and `data`. For both creation and editing, `addnew=1` adds the key to new
+`type` and `data`. For both creation and editing, `automatic=1` adds the key to new
 virtual machines created from cloud images and to prepared clones. Omitting
-`addnew` disables automatic installation.
+`automatic` disables automatic installation.
 
-Creation and prepared-clone requests accept `saved_ssh_keys`, a comma-separated
+Creation and prepared-clone requests accept `saved-key`, a repeatable
 list of up to five library IDs. Selected, automatic and supplied public keys
 are merged before the job is queued. The combined list must contain at most
 five distinct keys. If password login was selected, adding library keys sets
-`auth_type=both` to keep it enabled; public key text supplied with password
+`auth-type=both` to keep it enabled; public key text supplied with password
 login stays ignored. ISO installs and unchanged clones reject
 saved-key selections and skip automatic keys. Templates store public key text,
 so later library edits do not change their saved keys.
@@ -760,3 +774,118 @@ Guest actions require an existing account and a running virtual machine whose
 guest agent supports SSH key commands. They do not configure the SSH server or
 end open sessions. Removal rejects stale key lists and deletes only the
 reviewed entry; the same key can still work if authorized elsewhere.
+
+## Dedicated API accounts
+A Cloudmin GPL or Pro host administrator can give each integration its own
+account that can use only the Cloudmin API. A new account starts with no actions.
+By default, the actions you grant apply to all current and future virtual
+machines on the host, and the account's `vms` value is `*`. To limit the
+assignment, supply individual virtual machine UUIDs. For example, an account
+with only the start action can start an assigned virtual machine but cannot shut
+it down. The `statistics` and `notifications` grants require a virtual machine UUID.
+
+Grant the API action used by each CLI command. Commands that share an API
+action share its grant. For example, reading a virtual machine's settings, disks and
+interfaces uses `settings`. Submit device changes using their individual
+actions. The read-only previews for creating, cloning and capturing a virtual machine,
+removing a bridge, deleting a volume and unregistering a pool use the
+corresponding operation's grant. Job polling requires `status`.
+
+The CLI reads the current revision before changing hardware, disks or network
+interfaces (`settings`), changing snapshots (`snapshots`), removing a guest
+SSH key (`guest_ssh_keys`), or editing or deleting a saved key (`ssh_keys`).
+Selecting a saved public key by ID for a guest or clone requires `ssh_keys`. Pasting
+public key text needs only `add_guest_ssh_key`. To look up the ID for editing
+or deleting an API account, grant `api_accounts`.
+
+For `create_api_account` and `modify_api_account`, use `ip-mode` with `ips` for address rules. Use `default-template` and `default-plan` for the creation defaults. The response fields are `ip_mode`, `template` and `plan`.
+
+Host-wide grants require `vms=*`. For example, `storage` lists host storage,
+`backup` can write a virtual machine backup to a chosen destination, and
+`download_ssh_key` can return a private key. For host monitoring, grant
+`host_statistics` or `host_notifications` and call the usual action with
+`id=host`. Grant `statistics_export` for a combined export, or
+`host_snapshots` to list snapshots without a virtual machine selector. The
+`capabilities`, `images`, `networks` and `pools` grants each add that
+inventory to the `options` response.
+
+Treat `register_pool`, `attach_disk` and `backup` as host administrator
+permissions. They can expose host files or write to a chosen host path.
+The host-wide `update` and `grow_disk` grants allow resizing beyond the
+creation plan.
+
+Give provisioning accounts the create action and choose which templates and plans
+they may use. Allowing all of them with `*` includes usable presets added later.
+Cloning a virtual machine can omit presets. Any template or plan it names must be allowed.
+Choose an allowed default template and plan for creation. When a grant leaves
+only one usable choice and the account has no saved default, omitting the
+default selects that choice. A script that omits either ID when creating a
+virtual machine uses the account's default. The options action lists only the
+templates and plans the account can use at that moment.
+
+Cloudmin uses the storage pool and network set or inherited by the template.
+For each setting left on Automatic, Cloudmin prefers the resource named
+`default` and otherwise uses the first available one. An API account cannot
+override either choice.
+
+Cloud images must use automatic addressing. If the template installs Virtualmin
+Pro, supply the serial number in `serial-number` and the key in `license-key` with
+each `create` request.
+
+The plan sets the virtual machine size. The script supplies the name and any
+guest password or SSH public keys. The account can create multiple virtual
+machines within the host's available capacity.
+
+The account can also use its granted actions on virtual machines it creates or clones.
+Job status, cancellation, recovery and discard apply only to its own jobs.
+Restoring a backup requires an inspection made by the same account. Restoring
+a virtual machine preserves its identity and does not give the caller the creator's deletion rights.
+
+The `delete` grant lets the account delete only virtual machines it created, and
+keeps their disks. Also grant `delete_disks` to let it remove disks created with
+the virtual machine. Request options with the virtual machine UUID to get the
+revision, history revision, name and permitted disk targets in the `delete`
+field. Submit `yes=1`, `revision`, `history-revision` and `confirm-name`. Include `disk`
+only to remove those targets.
+
+A snapshot can redirect writes to a new disk file. The account cannot remove
+that file because the original creation job did not create it. If you need
+to remove the disk and no longer need the snapshot, delete the snapshot
+first. Wait for the merge to finish, then request `options` again and check
+`delete.disks` before deleting the virtual machine.
+
+Disabling an account denies its later requests. Deleting it keeps its virtual
+machines. A new account with the same username is a separate identity and does
+not own them.
+
+Host administrators can see all API accounts and delegate account management.
+An API account can list, edit or delete only accounts it created directly.
+It can assign only actions, templates and plans it holds.
+A restricted client address rule must carry over to the new
+account. Removing actions or presets from a creator also removes them from all
+accounts below it. Disabling or deleting the creator, removing its all-machine
+scope, or changing its address restriction to one its child does not share
+blocks access through that delegation. A host administrator must re-enable a
+login that a host administrator disabled.
+
+Host administrators can manage accounts in Cloudmin or from the command line.
+The CLI accepts a password through a file or standard input. An address list
+needs `--ip-mode allow` or `--ip-mode deny`. When switching between the two,
+supply the new list as well.
+
+`t/live/check-api-delegation.py` creates temporary API accounts on a test host
+and checks revocation over HTTPS. It removes its accounts afterward. Use
+`--ca-file` for a local test CA and `--port` for a separate Webmin instance.
+
+An HTTPS client sends the account's username and password with each request. This example
+uses a private netrc file and a trusted host certificate. The account needs the
+start grant on the selected virtual machine.
+
+```sh
+url=https://host.example.com:10000/server-manager/api.cgi
+token=$(curl --silent --show-error --netrc-file "$credentials" \
+  "$url?action=options" | jq -er '.result.token')
+printf '%s' "$token" | curl --silent --show-error --netrc-file "$credentials" \
+  --data-urlencode action=start --data-urlencode "id=$uuid" \
+  --data-urlencode token@- "$url"
+```

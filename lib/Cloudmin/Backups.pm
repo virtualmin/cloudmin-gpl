@@ -508,12 +508,12 @@ foreach my $disk (@{$manifest->{'disks'}}) {
 return \%names;
 }
 
-# prepare_restore(self, input, job_id) binds confirmation to a verified archive.
+# prepare_restore(self, input, job_id, [owner]) uses a verified inspection.
 sub prepare_restore
 {
-my ($self, $in, $id) = @_;
+my ($self, $in, $id, $owner) = @_;
 # A successful inspection is usable only while its verified download remains.
-my $inspection = $self->{'jobs'}->get($in->{'inspection'}) ||
+my $inspection = $self->{'jobs'}->get($in->{'inspection'}, $owner) ||
 		 die "Backup inspection not found\n";
 die "Inspect the backup before restoring it\n"
 	if (($inspection->{'request'}->{'operation'} ||

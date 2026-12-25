@@ -8,11 +8,20 @@ use Cwd ();
 require(
 	Cwd::abs_path(File::Basename::dirname(__FILE__).
 		      '/lib/Cloudmin/Access.pm'));
-our (%access, %text, $module_name);
+our ($api_account, $api_scope, $remote_user, %access, %text, $module_name);
+
+# api_job_owner() names the owner of this request's tokens and jobs. The
+# account ID keeps a deleted login's jobs from a new login with the same name.
+sub api_job_owner
+{
+return $api_account ? "$remote_user/$api_account->{api_id}" : $remote_user;
+}
 
 # access_policy() returns the current request's effective Webmin permissions.
 sub access_policy
 {
+# A dedicated API account's request uses only that account's grants.
+return $api_scope if $api_scope;
 # Tests may run without Webmin; real requests also check global read-only mode.
 return Cloudmin::Access->new(\%access,
 			     defined(&is_readonly_mode) && is_readonly_mode());
@@ -56,8 +65,8 @@ foreign_require('acl', 'acl-lib.pl');
 my %miniserv;
 get_miniserv_config(\%miniserv);
 acl::open_session_db(\%miniserv);
-my $entry = $acl::sessiondb{$session} ||
-	    $acl::sessiondb{acl::hash_session_id($session)};
+# Match MiniServ. A stored database key must never work as a session ID.
+my $entry = $acl::sessiondb{acl::hash_session_id($session)};
 dbmclose(%acl::sessiondb);
 # Reject missing logins and those that exceeded Webmin's inactivity limit.
 my ($user, $last) = split(/\s+/, $entry || '');
@@ -74,6 +83,8 @@ read_acl(\%modules, undef, [ $user ]);
 return if (!$modules{$user, $module_name} && !$modules{$user, '*'});
 # Global read-only mode also blocks console and terminal grants.
 my %global = get_module_acl($user, '');
+# API-only logins cannot use the status and relay services.
+return if $global{'api_only'};
 my %acl = get_module_acl($user, $module_name);
 return { user => $user, readonly => $global{'readonly'} ? 1 : 0,
 	 policy => Cloudmin::Access->new(\%acl, $global{'readonly'}) };

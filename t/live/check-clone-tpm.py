@@ -181,20 +181,20 @@ def clone(mode, shutdown):
     fields = {
         'id': ident,
         'revision': choices['revision'],
-        'name': name + '-' + mode,
+        'new-name': name + '-' + mode,
         'hostname': name + '-' + mode + '.example.test',
         'attempt': uuid.uuid4().hex,
-        'clone_mode': mode,
+        'mode': mode,
         'shutdown': shutdown,
-        'nvram_mode': 'copy',
+        'nvram-mode': 'copy',
         'username': 'clonefixture',
-        'auth_type': 'keys',
-        'ssh_keys': key.with_suffix('.pub').read_text().strip(),
-        'host_ssh_key': 0,
+        'auth-type': 'keys',
+        'ssh-key': key.with_suffix('.pub').read_text().strip(),
+        'host-ssh-key': 0,
         'start': 0,
         'autostart': 0,
-        'confirm_unchanged': 1,
-        'confirm_license': 1,
+        'confirm-unchanged': 1,
+        'confirm-license': 1,
         'pool': pool.UUIDString(),
         'network': choices['network'],
     }
@@ -202,7 +202,7 @@ def clone(mode, shutdown):
     if source.isActive():
         assert 'Shut down' in api('clone', {**fields, 'shutdown': 0}, fail=True)
         assert 'copied UEFI' in api(
-            'clone', {**fields, 'nvram_mode': 'fresh'}, fail=True
+            'clone', {**fields, 'nvram-mode': 'fresh'}, fail=True
         )
     # Keep the job ID for cleanup even when the detached worker fails.
     job = api('clone', fields)
@@ -215,7 +215,7 @@ def clone(mode, shutdown):
         time.sleep(1)
         job = api('status', {'job': job['id']})
     assert job['state'] == 'complete', job
-    domain = connection.lookupByName(fields['name'])
+    domain = connection.lookupByName(fields['new-name'])
     clones.append(domain)
     # The clone must own separate state files and retain the TPM device version.
     assert not domain.isActive()
