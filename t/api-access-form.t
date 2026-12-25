@@ -444,6 +444,9 @@ my $static = $store->save('template',
 	{ name => 'Static', settings => { address_mode => 'static' } });
 eval { resolve_creation_input({ template => $static->{'id'} }) };
 like($@, qr/allowed template/, 'All excludes unusable templates');
+ok(eval { check_api_presets('clone', { template => $static->{'id'},
+				       ipv4 => '192.0.2.9/24' }); 1 },
+   'a clone can supply the address for a static template');
 is(resolve_creation_input({ template => $pro_id })->{'software'},
    'virtualmin-pro', 'All includes Virtualmin Pro templates');
 $base->{'settings'}->{'address_mode'} = 'static';

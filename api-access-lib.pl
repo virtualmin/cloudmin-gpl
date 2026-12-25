@@ -72,7 +72,7 @@ return defined($value) && !ref($value) &&
 }
 
 # api_account_presets(kind) returns the host default and the presets to offer.
-# It marks templates that need settings an API account cannot supply.
+# It marks templates that need settings the creation API cannot supply.
 sub api_account_presets
 {
 my ($kind) = @_;
@@ -91,13 +91,14 @@ foreach my $entry (@{$data->{'entries'}}) {
 return $data;
 }
 
-# api_preset_ids(kind) returns granted presets that can still be used.
+# api_preset_ids(kind, [clone]) returns usable grants. Unlike creation,
+# a clone request can supply a static address for the guest.
 sub api_preset_ids
 {
-my ($kind) = @_;
+my ($kind, $clone) = @_;
 my $allowed = $api_account->{"api_${kind}s"};
 return () unless length($allowed);
-my @usable = map { $_->{'id'} } grep { !$_->{'api_error'} }
+my @usable = map { $_->{'id'} } grep { $clone || !$_->{'api_error'} }
 	@{api_account_presets($kind)->{'entries'}};
 return @usable if $allowed eq '*';
 my %usable = map { $_ => 1 } @usable;
@@ -115,7 +116,7 @@ foreach my $kind (qw(template plan)) {
 	$input->{$kind} //= $api_account->{'api_'.$kind};
 	die "Select an allowed $kind\n"
 		unless defined($input->{$kind}) &&
-		       grep { $_ eq $input->{$kind} } api_preset_ids($kind);
+		       grep { $_ eq $input->{$kind} } api_preset_ids($kind, $action eq 'clone');
 	}
 }
 
