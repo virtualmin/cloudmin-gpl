@@ -18,6 +18,7 @@ require "$module_root_directory/lib/Cloudmin/Jobs.pm";
 require "$module_root_directory/lib/Cloudmin/VMs.pm";
 require "$module_root_directory/lib/Cloudmin/VMManage.pm";
 require "$module_root_directory/api-access-lib.pl";
+require "$module_root_directory/cloudmin-accounts-lib.pl";
 require "$module_root_directory/cloudmin-presets-lib.pl";
 require "$module_root_directory/cloudmin-webmin-lib.pl";
 require "$module_root_directory/cloudmin-ssh-lib.pl";
@@ -115,6 +116,7 @@ return Cloudmin::VMs->new(jobs => get_vm_jobs(),
 			  catalogue => get_image_catalogue(),
 			  adapter => sub { get_libvirt(1) },
 			  ssh_keys => get_ssh_keys(),
+			  create_login => \&create_vm_login,
 			  # Enforce installer policy in shared preparation,
 			  # including CLI/API calls.
 			  virtualmin_enabled => virtualmin_enabled(),

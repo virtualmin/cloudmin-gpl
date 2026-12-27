@@ -81,6 +81,16 @@ if ($policy->{'api_id'}) {
 	# Dedicated API accounts can use only the Cloudmin API endpoint.
 	$global{'api_only'} = 'server-manager/api.cgi';
 	}
+else {
+	# Use restricted defaults if the customer's Cloudmin ACL goes missing.
+	$global{'negative'} = 1;
+	# Hide host users and groups and limit the file chooser to an empty
+	# directory.
+	$global{'uedit_mode'} = $global{'gedit_mode'} = 1;
+	$global{'root'} = "$module_var_directory/empty";
+	make_dir($global{'root'}, 0700, 1) or
+		die "Cannot create the Webmin file chooser directory\n";
+	}
 $user->{'modules'} = [ $module_name ];
 $user->{'pass'} = '!'.$id;
 my $created;
@@ -105,6 +115,95 @@ if (!$saved) {
 		};
 	$error .= "Cloudmin could not remove the new Webmin login. Check the account before trying again.\n" if $@;
 	die $error;
+	}
+}
+
+# prepare_vm_login(name, password) validates the login and returns only the
+# password hash.
+sub prepare_vm_login
+{
+my ($name, $password) = @_;
+die "Webmin login creation is disabled\n" unless ($config{'webmin_login'} // 0) eq '1';
+die "Use up to 64 characters for the username. Start with a lowercase letter and use only a-z, digits, underscores or hyphens. The names root, admin, sysadm and webmin are reserved.\n"
+	unless valid_cloudmin_login($name);
+foreign_require('acl', 'acl-lib.pl');
+die "This username is already in use by a Webmin or Unix account\n" if acl::get_user($name) || defined(getpwnam($name));
+return cloudmin_login_hash($name, $password, 12);
+}
+
+# add_vm_login(uuid, job, name, hash) assigns the same initial permissions
+# during VM creation and later. The caller holds the account lock.
+sub add_vm_login
+{
+my ($uuid, $job, $name, $hash) = @_;
+create_cloudmin_login({ name => $name, pass => $hash },
+	{ admin => 0, noconfig => 1, vms => $uuid, login_job => $job,
+	  power => 1, console => 1, force => 0, terminal => 0, password => 0 });
+}
+
+# create_vm_login(request, job) grants access only to the VM just defined.
+sub create_vm_login
+{
+my ($request, $job) = @_;
+my $name = $request->{'webmin_user'};
+local $main::error_must_die = 1;
+foreign_require('acl', 'acl-lib.pl');
+lock_cloudmin_accounts(sub {
+	# Another job or Webmin administrator may have taken the name.
+	die "This username is already in use by a Webmin or Unix account\n"
+		if acl::get_user($name) || defined(getpwnam($name));
+	add_vm_login($request->{'uuid'}, $job, $name, $request->{'webmin_user_hash'});
+	});
+reload_miniserv();
+}
+
+# vm_login_assignments() indexes logins by creation job and UUID.
+# A replacement VM can reuse a UUID, so both values must match.
+sub vm_login_assignments
+{
+my (%users, %logins);
+read_acl(undef, \%users);
+foreach my $name (keys %users) {
+	next unless grep { $_ eq $module_name } @{$users{$name}};
+	my %policy = get_module_acl($name, $module_name, 1, 1);
+	next unless $policy{'login_job'} && $policy{'vms'};
+	push(@{$logins{$policy{'login_job'}}{$policy{'vms'}}},
+	     { name => $name, admin => $policy{'admin'}, api_id => $policy{'api_id'} });
+	}
+return \%logins;
+}
+
+# vm_login_user(uuid, job, [cleanup]) returns the VM's dedicated account.
+# If a login was copied or given other modules, refuse edits and skip
+# automatic removal so we never delete an account we cannot identify.
+sub vm_login_user
+{
+my ($uuid, $job, $cleanup) = @_;
+my $logins = vm_login_assignments()->{$job}->{$uuid} || return;
+my $login = $logins->[0];
+if (@$logins == 1 && valid_cloudmin_login($login->{'name'}) &&
+    ($login->{'admin'} // '') eq '0' && !$login->{'api_id'}) {
+	foreign_require('acl', 'acl-lib.pl');
+	my $user = acl::get_user($login->{'name'});
+	return $user if $user && join(' ', @{$user->{'modules'} || []}) eq $module_name;
+	}
+die "Cloudmin cannot identify a dedicated login for this machine. Check its Webmin user permissions.\n" unless $cleanup;
+return;
+}
+
+# remove_vm_login(uuid, job) removes the current login when the VM is deleted.
+sub remove_vm_login
+{
+my ($uuid, $job) = @_;
+local $main::error_must_die = 1;
+foreign_require('acl', 'acl-lib.pl');
+my $removed = lock_cloudmin_accounts(sub {
+	my $user = vm_login_user($uuid, $job, 1) || return;
+	acl::delete_user($user->{'name'});
+	return $user->{'name'};
+	});
+if ($removed) {
+	reload_miniserv();
 	}
 }
 1;

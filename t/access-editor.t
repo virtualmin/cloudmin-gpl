@@ -52,6 +52,17 @@ for my $value ( '*', 'guest-name', "$id\0../host", 'id='.$id ) {
 	   'invalid assignment is refused');
 	like($@, qr/Invalid VM/, 'invalid assignment has clear error');
 	}
+# Webmin rebuilds a module ACL from scratch when saving permission edits.
+{
+	local *main::get_module_acl = sub { ( login_job => 'b' x 32, vms => $id ) };
+	local %in = ( _acl_user => 'customer', admin => 1, vms => "$id $stale", power => 1 );
+	my %updated;
+	acl_security_save(\%updated);
+	is($updated{'vms'}, $id, 'a provisioned login keeps exactly its own VM');
+	is($updated{'login_job'}, 'b' x 32, 'ownership survives permission edits');
+	ok(!$updated{'admin'} && $updated{'noconfig'} && $updated{'power'} &&
+	   !$updated{'console'}, 'only individual grants can change');
+}
 # Keep assignments to missing VMs and escape VM names when rendering the form.
 my $html;
 open(my $out, '>', \$html) or die $!;

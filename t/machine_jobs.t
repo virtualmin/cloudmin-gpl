@@ -233,6 +233,29 @@ return ( $jobs, $adapter, $service );
 		is($service->{'virtualmin_enabled'}, 0,
 		   'new submissions still use the disabled policy');
 		}
+	# A retry must not create a second login for the same VM.
+	for my $failure ('', 'login', 'start') {
+		my ($jobs, $adapter, $service) = make_fixture("login-$failure", $failure);
+		my $calls = 0;
+		$jobs->update('b' x 32, sub {
+			$_[0]->{'request'}->{'webmin_user'} = 'customer';
+			$_[0]->{'request'}->{'webmin_user_hash'} = 'private-hash';
+			});
+		$service->{'create_login'} = sub {
+			my ($vm, $id) = @_;
+			$calls++;
+			ok($adapter->{'domain'} && $id eq ('b' x 32) &&
+			   $vm->{'uuid'} eq $request->{'uuid'}, 'login belongs to the defined VM');
+			die "login failed\n" if $failure eq 'login';
+			};
+		$service->run('b' x 32);
+		$service->run('b' x 32);
+		my $stored = $jobs->get('b' x 32);
+		is($calls, 1, 'running the worker twice attempts login creation only once');
+		is($stored->{'state'}, $failure ? 'failed' : 'complete', 'creation outcome');
+		ok(!exists $stored->{'request'}->{'webmin_user_hash'}, 'login hash discarded');
+		ok(!$adapter->{'domain'}, 'failed creation rolls back the new VM') if $failure;
+		}
 	for my $phase (qw(disk seed define start)) {
 		my ($jobs, $adapter, $service) = make_fixture($phase, $phase);
 		ok(!$service->run('b' x 32), "$phase failure is reported");

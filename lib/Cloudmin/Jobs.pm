@@ -103,6 +103,8 @@ return $result;
 sub run_worker
 {
 my ($self, $id, $callback, $prepare) = @_;
+my @private = qw(password_hash webmin_user_hash webmin_password virtualmin_serial
+		 virtualmin_key source_xml console_password);
 # A live worker already owns this job and will handle its cancellation flag.
 return if ($self->busy($id));
 return $self->lock('worker-'.$id, sub {
@@ -127,7 +129,7 @@ return $self->lock('worker-'.$id, sub {
 					$_[0]->{'state'} = 'cancelled';
 					# Discard unused credentials
 					# on cancellation.
-					delete(@{$_[0]->{'request'}}{qw(password_hash webmin_password virtualmin_serial virtualmin_key source_xml console_password)});
+					delete @{$_[0]->{'request'}}{@private};
 					});
 				return 1;
 				}
@@ -163,9 +165,7 @@ return $self->lock('worker-'.$id, sub {
 				if (@{$_[0]->{'events'}} &&
 				    $_[0]->{'events'}->[-1]->{'state'} eq 'running');
 			# Cleanup needs resource IDs, not saved credentials.
-			delete(
-				@{
-					$_[0]->{'request'}}{qw(password_hash webmin_password virtualmin_serial virtualmin_key source_xml console_password)});
+			delete @{$_[0]->{'request'}}{@private};
 			$_[0]->{'cleanup_pending'} ||= keys(
 				%{$_[0]->{'resources'}}) ? 1 : 0;
 			});

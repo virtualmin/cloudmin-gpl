@@ -426,6 +426,7 @@ return Cloudmin::Libvirt->new(
 	# local access records.
 	'on_remove' => sub {
 		require "$module_root_directory/cloudmin-webmin-lib.pl";
+		remove_vm_login(@_);
 		remove_vm_webmin(@_);
 		get_ssh_keys()->remove(@_);
 		},

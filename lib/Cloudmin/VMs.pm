@@ -18,12 +18,13 @@ require(dirname(__FILE__).'/NetworkPreflight.pm');
 # new(class, jobs => store, images => store, catalogue => reader,
 #     adapter => factory, [host_memory => callback], [worker => runner],
 #     [ssh_keys => key_store], [virtualmin_enabled => boolean],
-#     [register_webmin => callback])
+#     [register_webmin => callback], [create_login => callback])
 # Receives an adapter factory so each worker opens its own libvirt connection
 # instead of reusing the request's. host_memory() returns available host bytes;
 # worker defaults to Cloudmin::Worker. Virtualmin installation is allowed unless
 # virtualmin_enabled is false. register_webmin(job, address) optionally
-# registers a completed installation.
+# registers a completed installation. create_login(request, job_id) assigns a
+# host Webmin login to the newly defined VM.
 sub new
 {
 my ($class, %options) = @_;
@@ -1256,6 +1257,11 @@ my $result = $jobs->run_worker($id, sub {
 				$adapter->set_domain_autostart($r->{'uuid'},
 							       $r->{'autostart'});
 				});
+			# Create the login after defining the VM so rollback
+			# can remove both.
+			$self->step($id, 'webmin_login', sub {
+				$self->{'create_login'}->($r, $id);
+				}) if $r->{'webmin_user'};
 			$self->step($id, 'start', sub {
 				# Defined-only requests complete with a
 				# persistent, stopped guest.
@@ -1329,7 +1335,7 @@ my $job = $self->{'jobs'}->update($id, sub {
 	$_[0]->{'cleanup_warning'} = $warning;
 	$_[0]->{'cleanup_pending'} = 0;
 	$_[0]->{'state'} = 'complete';
-	delete($_[0]->{'request'}->{'password_hash'});
+	delete @{$_[0]->{'request'}}{qw(password_hash webmin_user_hash)};
 	$_[0]->{'events'}->[-1]->{'state'} = 'done';
 	if (Cloudmin::Software::enabled($_[0]->{'request'})) {
 		# Commit the VM before provisioning; later
@@ -1379,6 +1385,7 @@ $error =~ s/\Q$r->{console_password}\E/[redacted]/g
 	if ($r->{'console_password'});
 # Provisioning failures must not expose the password hash in history or logs.
 $error =~ s/\Q$r->{password_hash}\E/[redacted]/g if ($r->{'password_hash'});
+$error =~ s/\Q$r->{webmin_user_hash}\E/[redacted]/g if ($r->{'webmin_user_hash'});
 $error = Cloudmin::Libvirt::error_message($error);
 # Persist the terminal error before writing the failure audit entry.
 $job = $self->{'jobs'}->update($id, sub {
@@ -1394,7 +1401,7 @@ $job = $self->{'jobs'}->update($id, sub {
 	# Keep recovery state, but discard password and license credentials.
 	delete(
 		@{
-			$record->{'request'}}{qw(password_hash webmin_password virtualmin_serial virtualmin_key)});
+			$record->{'request'}}{qw(password_hash webmin_user_hash webmin_password virtualmin_serial virtualmin_key)});
 	# Early failures may occur before the first progress event was recorded.
 	$record->{'events'}->[-1]->{'state'} = 'failed'
 		if (@{$record->{'events'}});
@@ -1446,7 +1453,7 @@ return $jobs->lock('vm-work', sub {
 				# Discard credentials even
 				# if cancellation fails.
 				delete(@{
-					$_[0]->{'request'}}{qw(password_hash webmin_password virtualmin_serial virtualmin_key)});
+					$_[0]->{'request'}}{qw(password_hash webmin_user_hash webmin_password virtualmin_serial virtualmin_key)});
 				});
 			return 0;
 			}

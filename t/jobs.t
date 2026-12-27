@@ -184,7 +184,7 @@ ok(!-e "$dir/jobs/jobs.sqlite-journal", 'recovery removes the hot journal');
 {
 	my $guarded = 'e' x 32;
 	$jobs->submit($guarded, 'user', 'guest:guarded',
-		      { uuid => 'guarded', password_hash => 'private',
+		      { uuid => 'guarded', password_hash => 'private', webmin_user_hash => 'private',
 			webmin_password => 'private-webmin-login' });
 	local $jobs->{'host_guard'} = sub { die "Bridge requires recovery\n"; };
 	ok(!$jobs->run_worker($guarded, sub { die 'must not run' }),
@@ -195,8 +195,9 @@ ok(!-e "$dir/jobs/jobs.sqlite-journal", 'recovery removes the hot journal');
 	     'guard error survives');
 	ok(!$failed->{'cleanup_pending'},
 	   'pre-write guard failure needs no recovery');
-	ok(!exists($failed->{'request'}->{'password_hash'}),
-	   'failed queued creation forgets credentials');
+	ok(!exists($failed->{'request'}->{'password_hash'}) &&
+	   !exists($failed->{'request'}->{'webmin_user_hash'}),
+	   'a failed creation job discards guest and customer password hashes');
 	ok(!exists($failed->{'request'}->{'webmin_password'}),
 	   'pre-allocation failures forget the Webmin login');
 	}
