@@ -230,6 +230,75 @@ ok($users{$name}, 'replacement still exists');
 remove_vm_login($uuid, $job);
 ok(!keys(%users), 'deleting the VM also removes the login created later');
 
+# Exercise the named operations through both JSON dispatch paths, using
+# the same account store, revision tokens and VM as the browser editor.
+for my $remote (0, 1) {
+	local $main::api_account = $remote ? { api_id => 'd' x 32, vms => $uuid,
+		api_actions => 'get_webmin_login create_webmin_login reset_webmin_password delete_webmin_login' } : undef;
+	local *main::require_cloudmin_license = sub { 1 };
+	my $token = get_image_jobs()->form_token(api_job_owner());
+	# request(action, fields) submits public parameter names.
+	my $request = sub {
+		my ($action, %fields) = @_;
+		my $input = { id => $uuid, %fields };
+		$input = Cloudmin::CLI::api_input($action, $input, 0) unless $remote;
+		return call_vm_api(1, $action, $input);
+		};
+	# Read the current state before each separate change.
+	my $read = sub { $request->('get_webmin_login') };
+	my $login = $read->();
+	ok($login->{'available'} && !$login->{'webmin_user'}, 'login can be created');
+	my %create = ( token => $token, revision => $login->{'revision'},
+		'webmin-user' => $name, 'webmin-password' => $password );
+	eval { $request->('create_webmin_login', %create, token => 'bad') };
+	like($@, qr/expired/, 'creation checks the request token');
+	{
+		local $plan->{'allow_webmin_login'} = 0;
+		ok(!$read->()->{'available'}, 'plan disallows new logins');
+		eval { $request->('create_webmin_login', %create) };
+		like($@, qr/unavailable/, 'save rechecks plan permission');
+		}
+	is($request->('create_webmin_login', %create)->{'webmin_user'}, $name, 'created a login');
+	my $original = $users{$name}->{'pass'};
+	eval { $request->('create_webmin_login', %create) };
+	like($@, qr/expired/, 'a repeated creation cannot reset a password');
+	$login = $read->();
+	is($login->{'webmin_user'}, $name, 'read returns the current username');
+	ok(!grep({ /pass|hash/ } keys %$login), 'login response contains no password fields');
+	eval { $request->('create_webmin_login', %create, revision => $login->{'revision'}) };
+	like($@, qr/already exists/, 'creation grant never becomes a reset');
+	local $config{'webmin_login'} = 0;
+	my %reset = ( token => $token, revision => $login->{'revision'}, 'webmin-password' => $password );
+	if ($remote) {
+		local $main::api_account->{'api_actions'} = 'reset_password webmin_login create';
+		eval { $request->('reset_webmin_password', %reset) };
+		like($@, qr/Action not allowed/, 'guest and provisioning grants cannot reset an existing login');
+		}
+	$readonly = 1;
+	my $info = $read->();
+	ok($info->{'webmin_user'} eq $name && !exists $info->{'revision'},
+	   'read-only callers see the login but receive no revision for changes');
+	eval { $request->('reset_webmin_password', %reset) };
+	ok($@ && $users{$name}->{'pass'} eq $original, 'read-only mode protects the login');
+	$readonly = 0;
+	{
+		local $users{$name}->{'pass'} = '*LK*';
+		my $locked = $read->();
+		ok($locked->{'locked'}, 'read reports a locked login');
+		eval { $request->('reset_webmin_password', %reset, revision => $locked->{'revision'}) };
+		like($@, qr/locked/, 'API reset cannot unlock the account');
+		}
+	is($request->('reset_webmin_password', %reset)->{'action'}, 'reset', 'reset after disabling new logins');
+	ok($users{$name}->{'pass'} ne $original, 'Webmin password changed');
+	eval { $request->('reset_webmin_password', %reset) };
+	like($@, qr/expired/, 'reset cannot replay against a changed login');
+	my %delete = ( token => $token, revision => $read->()->{'revision'} );
+	eval { $request->('delete_webmin_login', %delete) };
+	ok($@ && $users{$name}, 'removal requires explicit confirmation');
+	is($request->('delete_webmin_login', %delete, yes => 1)->{'action'}, 'remove',
+	   'confirmed removal works after disabling new logins');
+	ok(!keys(%users), 'customer login removed');
+	}
 # Provisioning uses the same account store as the editor.
 my $new_login = { uuid => $uuid, webmin_user => $name, webmin_user_hash => '$6$fixture' };
 {

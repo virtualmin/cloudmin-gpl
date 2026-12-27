@@ -99,6 +99,34 @@ The host and the plan must both allow new Webmin logins. Enable logins on the ho
         --plugin-field cpu-policy:max=4
     cloudmin modify-plan-features --plan "Default Plan" --webmin-login no
 
+=head2 get-webmin-login
+
+If a login exists, the result includes the customer's username and whether the login is locked. Otherwise, C<Available> shows whether you can create a login.
+
+    cloudmin get-webmin-login --name guest.example.com
+
+=head2 create-webmin-login
+
+You can add a login to a local machine even when it is stopped. The host and the machine's original plan must allow new logins. For machines created without a plan, Cloudmin checks the current default plan.
+
+Choose a username that no Webmin or Unix account on this host uses. The password must be at least 12 characters long and meet the host's Webmin password rules. The customer can view only this machine, use its normal power controls and open its consoles.
+
+    cloudmin create-webmin-login --id UUID --webmin-user customer \
+        --webmin-password-file /root/webmin-password
+
+=head2 reset-webmin-password
+
+The new password must be at least 12 characters long and meet the host's Webmin password rules. If the account is locked, unlock it first. You can reset the password while the machine is stopped or new logins are disabled. Guest passwords stay unchanged.
+
+    cloudmin reset-webmin-password --id UUID --webmin-password-file - \
+        < /root/webmin-password
+
+=head2 delete-webmin-login
+
+Use C<--yes> to confirm removal. This ends the customer's Webmin sessions and leaves guest accounts unchanged. You can remove the login even if the machine is stopped or new logins are disabled.
+
+    cloudmin delete-webmin-login --name guest.example.com --yes
+
 =head2 list-systems
 
 With no filters, lists the virtual machines visible to the caller, ordered by name. The default table shows each machine's name, power state, CPU count, memory allocation and known IP addresses.

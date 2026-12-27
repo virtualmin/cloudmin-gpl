@@ -249,6 +249,34 @@ my ($user) = @_;
 return $user->{'pass'} eq '*LK*' || $user->{'pass'} =~ /^!/;
 }
 
+# call_vm_login_api(action, input, vm_grant) handles one VM's customer login.
+# The revision prevents a stale request from changing a replacement login.
+sub call_vm_login_api
+{
+my ($action, $input, $vm_grant) = @_;
+my $id = $input->{'id'};
+require_access('view', $id);
+if ($action eq 'get_webmin_login') {
+	my $vm = get_libvirt()->get_domain($id, 1);
+	die "Virtual machine not found\n" unless $vm && $vm->{'uuid'} eq $id;
+	my $editor = vm_login_editor($vm);
+	my $result = { id => $id, name => $vm->{'name'}, available => $editor ? 1 : 0 };
+	if ($editor) {
+		# Issuing a revision requires a write lock on the signing key.
+		$result->{'revision'} = get_image_jobs()->form_token(vm_login_scope($editor))
+			unless is_readonly_mode();
+		if (my $user = $editor->{'user'}) {
+			$result->{'webmin_user'} = $user->{'name'};
+			$result->{'locked'} = vm_login_locked($user) ? 1 : 0;
+			}
+		}
+	return $result;
+	}
+get_image_jobs()->check_token(api_job_owner(), $input->{'token'});
+die "Confirmation requires yes=1\n" if $action eq 'delete_webmin_login' && !$input->{'confirm'};
+return save_vm_login($input, $action, $vm_grant);
+}
+
 # save_vm_login(input, [action, vm_grant]) rechecks the VM and its login
 # under lock before applying a browser or API request.
 sub save_vm_login

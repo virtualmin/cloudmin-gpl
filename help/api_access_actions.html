@@ -28,6 +28,12 @@ creation. The customer can view only that machine, use its normal power
 controls and open its consoles. The API account's IP restrictions do not
 apply to the customer.</p>
 
+<p>For an existing machine, grant permission to read the login details.
+You can then allow the account to create a login, reset its password or
+remove it. Each change requires a separate permission. A reset or removal
+signs the customer out of Webmin and leaves guest accounts unchanged.
+Deleting the machine also removes its dedicated login.</p>
+
 <p>The host and plan must both allow new logins, whether the machine is new
 or already exists. Disabling new logins preserves existing accounts. To change
 host features or plan permissions, the API account needs access to all

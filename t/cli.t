@@ -126,6 +126,8 @@ my $cli =
 				if $action eq 'features';
 			return [ $machine ] if $action eq 'feature_machines';
 			return { revision => 'plan-rev', webmin_login => 1 } if $action eq 'plan_features';
+			return { revision => 'login-rev', webmin_user => 'customer', available => 1, locked => 0 }
+				if $action eq 'get_webmin_login';
 			# Hardware, clone and capture preflights share
 			# the fixture revision.
 			return $settings
@@ -520,6 +522,14 @@ my %cases = (
 		[ qw(--plan plan-id --webmin-login no --plugin-field sample:max=4 --plugin-field sample:min=1) ],
 		{ plan => 'plan-id', allow_webmin_login => 0, revision => 'plan-rev',
 		  plugin_field => [ 'sample:max=4', 'sample:min=1' ] } ],
+	'get-webmin-login' => [ 'get_webmin_login', [], { id => $uuid } ],
+	'create-webmin-login' => [ 'create_webmin_login',
+		[ qw(--webmin-user customer --webmin-password-file), "$tmp/password" ],
+		{ id => $uuid, webmin_user => 'customer', webmin_user_password => 'test-secret', revision => 'login-rev' } ],
+	'reset-webmin-password' => [ 'reset_webmin_password', [ '--webmin-password-file', "$tmp/password" ],
+		{ id => $uuid, webmin_user_password => 'test-secret', revision => 'login-rev' } ],
+	'delete-webmin-login' => [ 'delete_webmin_login', [ '--yes' ],
+		{ id => $uuid, revision => 'login-rev', confirm => 1 } ],
 	'create-api-account' => [ 'create_api_account',
 		[ '--name', 'monitor', '--password-file', "$tmp/password",
 		  '--templates', '*', '--plans', $job,
@@ -595,6 +605,7 @@ foreach my $command (@{Cloudmin::CLI::commands()}) {
 # The API action set comes from its public contract, not the CLI definitions.
 my @actions =
 	qw(features feature_machines modify_feature plan_features modify_plan_features
+	    get_webmin_login create_webmin_login reset_webmin_password delete_webmin_login
 	   api_accounts create_api_account modify_api_account delete_api_account mute_notifications unmute_notifications retry_notification notifications notification_config save_notification_target save_notification_rule set_notification_target_enabled set_notification_rule_enabled delete_notification_target delete_notification_rule test_notification_target download_ssh_key ssh_keys save_ssh_key delete_ssh_key guest_ssh_keys add_guest_ssh_key remove_guest_ssh_key license check_license change_license deregister_license storage register_pool pool_start pool_stop pool_autostart volume_review delete_volume pool_review unregister_pool options machines statistics statistics_export review create status list cancel cancel_cleanup recover discard start shutdown reboot suspend resume reset reset_password power_cycle force_off autostart snapshots snapshot_create snapshot_restore snapshot_delete bridges bridge_remove_review bridge_remove bridge_status bridge_confirm bridge_rollback settings update add_disk attach_disk detach_disk delete_disk grow_disk add_interface update_interface remove_interface change_media delete clone_options clone image_options capture_image backups backup backup_inspect restore);
 my %mapped;
 foreach my $c (@{Cloudmin::CLI::commands()}) {
@@ -619,6 +630,11 @@ is_deeply([ sort keys %mapped ], [ sort @actions ],
 		'get-plan-features' => { plan => 'plan-id' },
 		'modify-plan-features' => { plan => 'plan-id', 'webmin-login' => 0, revision => 'plan-rev',
 			'plugin-field' => [ 'sample:max=4', 'sample:min=1' ] },
+		'get-webmin-login' => { id => $uuid },
+		'create-webmin-login' => { id => $uuid, 'webmin-user' => 'customer',
+			'webmin-password' => 'test-secret', revision => 'login-rev' },
+		'reset-webmin-password' => { id => $uuid, 'webmin-password' => 'test-secret', revision => 'login-rev' },
+		'delete-webmin-login' => { id => $uuid, revision => 'login-rev', yes => 1 },
 		'clone-system' => { id => $uuid, revision => 'current-revision',
 			'new-name' => 'copy.example.com', mode => 'unchanged',
 			'confirm-unchanged' => 'yes', start => 'no', autostart => 'no' },
@@ -691,6 +707,11 @@ is_deeply([ sort keys %mapped ], [ sort @actions ],
 	for my $bad (
 		[modify_feature => { feature => 'webmin_login', enabled => 1 }],
 		[modify_plan_features => { plan => $job, revision => 'v1', 'webmin-login' => 'maybe' }],
+		[create_webmin_login => { id => $uuid, revision => 'v1', 'webmin-user' => 'customer',
+			'webmin-password-file' => "$tmp/password" }],
+		[reset_webmin_password => { id => $uuid, revision => 'v1', 'webmin-user' => 'another',
+			'webmin-password' => 'test-secret' }],
+		[delete_webmin_login => { id => $uuid, revision => 'v1', yes => 'no' }],
 		[update => { %edit, changes => $changes }],
 		[update => { %edit, memory_mib => 1 }],
 		[update => { %edit, memory => '1 Gibberish' }],
@@ -727,6 +748,9 @@ for my $item ( [ 'list-features', [], 'webmin_login', 'Webmin login' ],
 	is(convert_from_json((run_cli([ $name, @$args, '--json' ]))[1])->{data}->[0]->{id},
 	   $id, "$name includes IDs in JSON");
 	}
+($code, $out) = run_cli([ 'get-webmin-login', '--id', $uuid ]);
+like($out, qr/Available: Yes\n.*Locked: No\n/s, 'login availability and lock status are flags');
+unlike($out, qr/login-rev/, 'human output omits the signed login revision');
 ($code, $out) = run_cli([ 'list-features' ]);
 like($out, qr/webmin_login\s+Webmin login\s+-\s+-\s+Yes\s+No\s+1/, 'enabled and default are distinct columns');
 {
@@ -846,6 +870,11 @@ foreach my $args (
 	[ qw(get-plan-features) ],
 	[ qw(modify-plan-features --plan plan-id) ],
 	[ qw(modify-plan-features --plan plan-id --webmin-login invalid) ],
+	[ qw(create-webmin-login --id), $uuid, '--webmin-user', 'customer' ],
+	[ qw(create-webmin-login --id), $uuid, '--webmin-password-file', '-' ],
+	[ qw(reset-webmin-password --id), $uuid, '--webmin-password', 'test-secret' ],
+	[ qw(delete-webmin-login --id), $uuid ],
+	[ qw(get-webmin-login --id), $uuid, '--name', 'second' ],
 	[ 'list-systems', '--state', 'paused2' ],
 	[ 'list-systems', '--STATE', 'running' ],
 	[ 'list-systems', '--json', '--name-only' ], [ 'get-host',

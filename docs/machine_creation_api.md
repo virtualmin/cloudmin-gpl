@@ -47,6 +47,10 @@ Actions:
 | `modify_feature` | `token`, `revision`, `feature` ID and at least one of `enabled` or `default` | Feature ID and updated `revision` |
 | `plan_features` | `plan` ID | Plan ID, name, `webmin_login` permission, `plugin_fields` and `revision` |
 | `modify_plan_features` | `token`, `revision`, `plan` ID and at least one of `webmin-login` or `plugin-field` | Updated plan features and `revision` |
+| `get_webmin_login` | VM `id` | VM ID, name and `available`. Existing logins also include `webmin_user` and `locked`. |
+| `create_webmin_login` | `token`, `revision`, VM `id`, `webmin-user`, `webmin-password` | Creates the customer's Webmin login for this VM |
+| `reset_webmin_password` | `token`, `revision`, VM `id`, `webmin-password` | Resets the customer's password and ends their Webmin sessions |
+| `delete_webmin_login` | `token`, `revision`, VM `id`, `yes=1` | Removes the customer's login and ends their Webmin sessions |
 | `license` | None | Public host license status; never the key |
 | `check_license` | `token` | Rechecked license status, including any restriction |
 | `change_license` | `token`, `serial`, `key` | Validates and saves a replacement license |
@@ -823,6 +827,12 @@ Only `webmin_login` accepts `default`. Disabling it on the host clears the brows
 Enabled [plugins](plugins.md) can publish `plugin_fields` through `plan_features`. Each field has a `module`, `id`, `desc`, `value` and `vdesc`. To change one or more fields, send `"plugin-field": ["cpu-policy:max=4"]` with the plan ID, revision and token to `modify_plan_features`. The CLI accepts a repeated `--plugin-field MODULE:FIELD=VALUE` option. You can change the login permission and plugin fields together. An invalid field cancels the whole update.
 
 Local feature records include `open_url` and `configure_url` when the Webmin user can open or configure a plugin. Dedicated API accounts have no interactive module access.
+
+For an existing machine, grant `get_webmin_login` and each permitted action separately. The `webmin_login` grant for new machines does not cover these actions. Call `get_webmin_login` before each change and send its `revision` with the request. Cloudmin returns a `revision` when `available=1` unless Webmin is in read-only mode.
+
+If `available` is zero, Cloudmin cannot manage a login for this machine. If it is one and `webmin_user` is absent, you can request a new login. The host and the machine's original plan must allow it. For a machine created without a plan, Cloudmin checks the current default plan.
+
+You can manage the login while the machine is stopped. Disabling new logins still allows password resets and removals. If the login is locked, unlock it before resetting its password. Each successful change returns `action` (`create`, `reset` or `remove`), the VM `id` and `webmin_user`. Guest accounts stay unchanged.
 
 For `create_api_account` and `modify_api_account`, use `ip-mode` with `ips` for address rules. Use `default-template` and `default-plan` for the creation defaults. The response fields are `ip_mode`, `template` and `plan`.
 

@@ -197,6 +197,19 @@ my %login = (
 	'webmin-password-file' => option('file', field => 'webmin_user_password', secret => 1,
 		help => 'Webmin password file, or - to read from standard input'),
 	);
+$add->('get-webmin-login', 'get_webmin_login', 'Checks the customer Webmin login for a machine.',
+       group => 'Webmin logins', select => 'machine');
+foreach my $item (
+	[ 'create-webmin-login', 'Creates a customer Webmin login for an existing machine.',
+	  qw(webmin-user webmin-password-file) ],
+	[ 'reset-webmin-password', 'Resets the Webmin password and signs the customer out.', 'webmin-password-file' ],
+	[ 'delete-webmin-login', 'Deletes the customer Webmin login and keeps the machine.' ]) {
+	my ($name, $summary, @fields) = @$item;
+	(my $action = $name) =~ tr/-/_/;
+	$add->($name, $action, $summary, group => 'Webmin logins', select => 'machine',
+	       prepare => 'get_webmin_login', confirm => $action eq 'delete_webmin_login',
+	       options => { map { $_ => { %{$login{$_}}, required => 1 } } @fields });
+	}
 my $creation = creation_options();
 # Filter public inventory records; select one exact guest for machine details.
 $add->('list-systems', 'machines', 'Lists the virtual machines on this host.',
@@ -999,7 +1012,7 @@ return bless { out => \*STDOUT, err => \*STDERR, in => \*STDIN,
 # read_actions() identifies requests that do not need a form token.
 sub read_actions
 {
-return qw(api_accounts features feature_machines plan_features
+return qw(api_accounts features feature_machines plan_features get_webmin_login
 	notifications notification_config options machines
 	statistics statistics_export settings status list snapshots
 	clone_options image_options backups bridges bridge_status storage
@@ -1711,18 +1724,18 @@ return '-' if (!defined($value));
 return $value ? 'Yes' : 'No' if (blessed($value) && ref($value) =~ /Boolean\z/);
 # Webmin also represents JSON booleans as references to zero or one.
 return $$value ? 'Yes' : 'No' if (ref($value) eq 'SCALAR');
-# Collector availability is a flag; storage availability remains a byte count.
+# Collector and login availability are flags. Storage reports bytes.
 return $value
 	? 'Yes'
 	: 'No'
-	if ($key eq 'available' && ($parent || '') eq 'collector' &&
+	if ($key eq 'available' && ($parent || '') =~ /\A(?:collector|get_webmin_login)\z/ &&
 	    $value =~ /\A[01]\z/);
 # Known numeric flag fields use the same human-readable boolean labels.
 return $value
 	? 'Yes'
 	: 'No'
 	if (
-		$key =~ /\A(?:autostart|active|persistent|readonly|bootmenu|start|cancel|cleanup_pending|addnew|enabled|default|webmin_login)\z/ &&
+		$key =~ /\A(?:autostart|active|persistent|readonly|bootmenu|start|cancel|cleanup_pending|addnew|enabled|default|locked|webmin_login)\z/ &&
 		$value =~ /\A[01]\z/);
 # API resource fields encode their unit in the key, unlike byte measurements.
 return human_size($value * 1024**2) if ($key =~ /_mib\z/);
@@ -1765,6 +1778,8 @@ if (!$indent) {
 foreach my $key (sort keys %$data) {
 	# Avoid repeating the name that is used as an outer record heading.
 	next if ($key eq 'name' && $indent eq '    ');
+	# Login commands fetch the signed revision before each change.
+	next if $key eq 'revision' && ($parent // '') eq 'get_webmin_login';
 	my $value = $data->{$key};
 	my $label = label($key);
 	# Nested objects retain their hierarchy under the field label.
@@ -1868,7 +1883,7 @@ elsif ($global->{'name-only'} || $global->{'id-only'}) {
 	}
 # Explicit multiline output and ordinary detail reads expand nested records.
 elsif ($global->{multiline} || !$command->{list} && !$command->{done}) {
-	$text = multiline($result);
+	$text = multiline($result, '', $command->{action});
 	}
 # Inventory commands default to a compact aligned table.
 elsif ($command->{list}) { $text = table($command, $result); }

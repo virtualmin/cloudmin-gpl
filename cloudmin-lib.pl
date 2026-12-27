@@ -238,6 +238,10 @@ elsif (!$api_account) {
 if ($action =~ /\A(?:features|feature_machines|modify_feature|plan_features|modify_plan_features)\z/) {
 	return call_feature_api($action, $input);
 	}
+if ($action =~ /\A(?:get_webmin_login|create_webmin_login|reset_webmin_password|delete_webmin_login)\z/) {
+	return call_vm_login_api($action, { %$input, webmin_user => $login,
+		webmin_user_password => $login_password }, $grant && $grant->{'scope'} eq 'vm');
+	}
 # The account handler checks which logins a delegate may change.
 if ($action =~ /\A(?:api_accounts|create_api_account|modify_api_account|delete_api_account)\z/) {
 	my ($operation) = split(/_/, $action);
