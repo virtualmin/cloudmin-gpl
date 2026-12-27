@@ -3,7 +3,7 @@ use warnings;
 use FindBin qw($Bin);
 use lib "$Bin/lib";
 use CloudminTest;
-use WebminCore qw(ui_brh ui_tag ui_tag_start ui_tag_end ui_br);
+use WebminCore qw(is_readonly_mode ui_brh ui_tag ui_tag_start ui_tag_end ui_br);
 use Test::More;
 
 my $first_tag = qr/<span\b[^>]*\bdata-first-print\b[^>]*>/;

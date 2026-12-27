@@ -22,9 +22,7 @@ sub access_policy
 {
 # A dedicated API account's request uses only that account's grants.
 return $api_scope if $api_scope;
-# Tests may run without Webmin; real requests also check global read-only mode.
-return Cloudmin::Access->new(\%access,
-			     defined(&is_readonly_mode) && is_readonly_mode());
+return Cloudmin::Access->new(\%access, is_readonly_mode());
 }
 
 # can_access(action, [uuid]) checks permission for a page or controller action.

@@ -21,7 +21,7 @@ foreign_require('servers', 'servers-lib.pl');
 return $servers::access{'links'} ? 1 : 0;
 }
 
-# require_webmin_registration([finishing]) checks permissions and proxy support.
+# require_webmin_registration([finishing]) checks registration permissions.
 # finishing defaults to false; workers set it for accepted creation jobs.
 sub require_webmin_registration
 {
@@ -37,9 +37,6 @@ foreign_require('servers', 'servers-lib.pl');
 die "Permission to add, edit and connect to Webmin servers is required\n"
 	if (!$servers::access{'edit'} || !$servers::access{'add'} ||
 	    !$servers::access{'links'});
-# Older proxies ignore saved fingerprints and could expose the guest login.
-die "This host's Webmin cannot verify guest certificates. Update Webmin, or open Webmin directly instead\n"
-	if (!defined(&servers::server_ssl_fingerprints));
 }
 
 # vm_webmin_server(uuid, [creation_job]) finds only Cloudmin's own registration.
@@ -142,14 +139,11 @@ return @fingerprints;
 
 # vm_webmin_pin(vm, server) refreshes the server record's certificate pins
 # through the VM's guest agent. Keep saved pins if the agent cannot supply new
-# ones. Dies if verification is unsupported, SSL is disabled, no pin is known,
-# or saving a changed pin is denied. The proxy checks the peer when connecting.
+# ones. Dies if SSL is disabled, no pin is known or a changed pin cannot be
+# saved. The proxy checks the peer when connecting.
 sub vm_webmin_pin
 {
 my ($vm, $server) = @_;
-# An older Servers Index proxy ignores saved fingerprints.
-die "Embedded Webmin needs a Webmin version on this host that can verify the virtual machine's certificate. Update Webmin, or open Webmin directly instead\n"
-	if (!defined(&servers::server_ssl_fingerprints));
 # The proxy checks certificates only on SSL connections.
 die "Embedded Webmin needs an SSL connection to the virtual machine. Enable SSL for this server in Webmin Servers Index, or open Webmin directly instead\n"
 	if (!$server->{'ssl'});

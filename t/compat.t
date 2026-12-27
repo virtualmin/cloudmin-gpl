@@ -14,6 +14,9 @@ $module_root_directory = "$Bin/..";
 our $module_config_directory = tempdir(CLEANUP => 1);
 $config{'libvirt_uri'} = 'test:///cloudmin';
 
+# is_readonly_mode() models an administrator with write access.
+sub is_readonly_mode { return 0; }
+
 # text(key, [args...]) Supplies the positional substitutions needed by
 # the Webmin-free tests.
 sub text

@@ -45,7 +45,7 @@ local *ApiFormInventory::get_domain = sub {
 	my (undef, $id) = @_;
 	return (grep { $_->{'uuid'} eq $id } @guests)[0];
 	};
-local *main::api_account_admin = sub { };
+local *main::foreign_require = sub {};
 local *main::webmin_user_api_only = sub { 'server-manager/api.cgi' };
 local *acl::get_user = sub { $user };
 local *main::get_module_acl = sub { %acl };
@@ -97,6 +97,13 @@ my $new = form('edit', { name => '', id => '' });
 unlike($new, qr/name="delete"/, 'a new account cannot be deleted');
 my $checked = qr/<input\b(?=[^>]*name="enabled")(?=[^>]*type="checkbox")[^>]*\bchecked\b/;
 like($new, $checked, 'new accounts start with Enabled switched on');
+{
+	local $main::readonly_mode_cache = 1;
+	eval { form('save', { enabled => 0 }) };
+	like($@, qr/Host administrator access is required/,
+	     'read-only administrators cannot change API accounts');
+	ok(api_account_record($user)->{'enabled'}, 'the refused save leaves the account enabled');
+}
 form('save', { enabled => 0 });
 ok(!api_account_record($user)->{'enabled'}, 'an unchecked toggle disables the account');
 unlike(form('edit', {}), $checked, 'the toggle reopens switched off');
@@ -534,7 +541,6 @@ is($acl{'api_actions'}, 'delete delete_disks', 'both grants are saved');
 	local *main::get_module_acl = sub {
 		%{$policies{$_[0] // $remote_user} || {}}
 		};
-	local *main::foreign_require = sub {};
 	local *acl::list_users = sub { values %users };
 	local *main::save_module_acl = sub { $policies{$_[1]} = { %{$_[0]} } if $_[2] };
 	local *acl::get_user = sub { $users{$_[0]} };

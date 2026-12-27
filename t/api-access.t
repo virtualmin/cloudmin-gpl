@@ -3,7 +3,9 @@ use warnings;
 use FindBin qw($Bin);
 use lib "$Bin/lib";
 use CloudminTest;
+use WebminCore qw(get_module_acl read_acl write_file write_file_contents);
 use Test::More;
+use File::Copy qw(copy);
 use File::Temp qw(tempdir);
 our (%access, $api_account, $api_scope, $module_name, $remote_user,
      $module_root_directory, $module_var_directory);
@@ -353,6 +355,18 @@ SKIP: {
 	no warnings qw(redefine once);
 	require SDBM_File;
 	require Fcntl;
+	# Use Cloudmin's real permission defaults for successive socket clients.
+	local $main::no_miniserv_userdb = 1;
+	local $WebminCore::config_directory = $module_var_directory;
+	local @WebminCore::root_directories = ($module_var_directory);
+	my $dir = "$module_var_directory/$module_name";
+	mkdir($dir) or die $!;
+	copy("$module_root_directory/$_", "$dir/$_") or die $! for qw(defaultacl negativeacl);
+	write_file_contents("$module_var_directory/webmin.acl",
+		"automation: $module_name\nadmin: $module_name\ncustomer: $module_name\n");
+	write_file("$module_var_directory/automation.acl", { api_only => 'server-manager/api.cgi' });
+	write_file("$module_var_directory/customer.acl", { negative => 1 });
+	write_file("$dir/customer.acl", { vms => $vm });
 	my $path = "$module_var_directory/sessions";
 	local *main::foreign_require = sub {};
 	local *main::get_miniserv_config = sub {};
@@ -361,18 +375,19 @@ SKIP: {
 		tie(%acl::sessiondb, 'SDBM_File', $path,
 		    Fcntl::O_RDWR() | Fcntl::O_CREAT(), 0600) || die $!;
 		$acl::sessiondb{'key:session'} = 'automation '.time();
-		};
-	local *main::read_acl = sub { $_[0]->{'automation', $module_name} = 1 };
-	my $restricted = 'server-manager/api.cgi';
-	local *main::get_module_acl = sub {
-		return $_[1] ? %saved : ( api_only => $restricted );
+		$acl::sessiondb{"key:$_"} = "$_ ".time() for qw(admin customer);
 		};
 	ok(!session_access('session'),
 	   'dedicated API login cannot use the status or relay socket');
-	$restricted = '';
-	is(session_access('session')->{'user'}, 'automation',
+	is(session_access('admin')->{'user'}, 'admin',
 	   'ordinary module session works with a hashed lookup');
 	ok(!session_access('key:session'), 'a stored key is refused as a session ID');
 	ok(!session_access('missing'), 'unknown session is refused');
+	ok(session_access('admin')->{'policy'}->allows('manage'), 'administrator starts with host access');
+	my $customer = session_access('customer')->{'policy'};
+	ok($customer->allows('view', $vm) && !$customer->allows('view', $other),
+	   'customer can only see the assigned VM');
+	ok(session_access('admin')->{'policy'}->allows('manage'),
+	   'checking the customer leaves administrator access unchanged');
 }
 done_testing();

@@ -6,12 +6,10 @@ use Fcntl qw(O_WRONLY O_CREAT O_NOFOLLOW LOCK_EX);
 our ($module_name, $config_directory, $module_var_directory, $api_account,
      $remote_user);
 
-# api_account_admin() checks the host grant and Webmin's API-only support.
+# api_account_admin() checks host permissions before loading Webmin Users.
 sub api_account_admin
 {
 die "Host administrator access is required\n" unless can_access('manage');
-die "API accounts require Webmin 2.680 or later\n"
-	unless defined(&WebminCore::webmin_user_api_only);
 foreign_require('acl', 'acl-lib.pl');
 }
 

@@ -123,11 +123,6 @@ my ($agent_down, @reads);
 			if (!exists($guest_files{$_[2]}));
 		return $guest_files{$_[2]};
 		};
-	# server_ssl_fingerprints(record) splits fixture pins. Its presence lets
-	# Cloudmin detect proxy support. These tests do not model TLS.
-	*servers::server_ssl_fingerprints =
-		sub { split(/,/, $_[0]->{'sslfingerprint'} || '') };
-
 	}
 
 # Both the module grant and guest visibility are required before proxy access.
@@ -174,28 +169,6 @@ is_deeply(\@calls, [ ], 'direct link creates no native entry');
 		[ { address => '192.0.2.5/servers/link.cgi/1/' } ];
 	ok(!eval { vm_webmin_direct_url($vm); 1 },
 	   'malformed address cannot become a URL');
-	}
-
-# Refuse registration when the host proxy cannot verify guest certificates.
-{
-	local *servers::server_ssl_fingerprints;
-	my $writes = scalar(@calls);
-	ok(!eval { require_webmin_registration(); 1 },
-	   'registration preflight requires certificate verification support');
-	# Check both manual registration and workers finishing guest creation.
-	for my $finishing ( 0, 1 ) {
-		ok(!eval { register_vm_webmin($job, undef, $finishing); 1 },
-		   "registration refuses an older proxy when finishing=$finishing");
-		like($@, qr/Update Webmin/, 'registration asks for a Webmin update');
-		}
-	# Refusal must save nothing and leave direct guest access available.
-	is(scalar(keys %servers), 0, 'unsupported proxy gets no server entry');
-	is(scalar(@calls), $writes, 'unsupported proxy saves no credentials');
-	is(vm_webmin_direct_url($vm), 'https://192.0.2.5:10000/',
-	   'older hosts still allow direct guest access');
-	# Keep later cases independent if the guard is removed for regression tests.
-	%servers = ();
-	splice(@calls, $writes);
 	}
 
 # Missing credentials use the native prompt, without storing a guest password.
@@ -320,15 +293,6 @@ my $pin_writes = scalar(@calls);
 is(vm_webmin_url($vm, undef, undef, 1), $proxy_url,
    'an unchanged certificate opens the proxy');
 is(scalar(@calls), $pin_writes, 'an unchanged certificate is not saved again');
-{
-	# An older proxy would connect without checking the saved fingerprint.
-	no warnings 'once';
-	local *servers::server_ssl_fingerprints;
-	ok(!eval { vm_webmin_url($vm, undef, undef, 1); 1 },
-	   'a proxy that cannot check certificates is not opened');
-	like($@, qr/Update Webmin/, 'the refusal asks for a Webmin update');
-	ok(vm_webmin_url($vm), 'the setup check itself needs no proxy support');
-	}
 {
 	# A saved fingerprint cannot secure a connection with SSL disabled.
 	local $servers{$server->{'id'}}->{'ssl'} = 0;
