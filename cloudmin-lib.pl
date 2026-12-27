@@ -105,6 +105,7 @@ return Cloudmin::Jobs->new(directory => "$module_var_directory/vm-jobs",
 		die "Wait for the pending bridge change to finish\n"
 			if (get_host_network()->pending());
 		},
+			   event => \&plugin_server_event,
 			   log => sub { webmin_log(@_); });
 }
 
@@ -368,6 +369,7 @@ if ($action eq 'reset_password') {
 			 die "Virtual machine not found\n";
 		$adapter->set_user_password($id, $input->{'username'},
 					    $password);
+		plugin_server_event($action, $vm);
 		# Audit the account and VM only; libvirt errors
 		# also omit the password.
 		webmin_log($action, 'vm', $vm->{'uuid'}, {
@@ -510,6 +512,8 @@ if (
 			my $method = $methods{$action};
 			$adapter->$method($id);
 			}
+		plugin_server_event($action, $action eq 'autostart'
+			? { %$vm, autostart => $input->{'enabled'} } : $vm);
 		# Failure to save suppression must not hide a
 		# successful power action.
 		require "$module_root_directory/cloudmin-notifications-lib.pl";

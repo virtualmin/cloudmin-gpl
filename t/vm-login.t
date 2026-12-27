@@ -40,6 +40,7 @@ my $default = { id => 'c' x 32, allow_webmin_login => 0 };
 my $name = 'fixture-customer';
 my $password = Cloudmin::Images::generate_id();
 my (%users, %policies, %global, @log, @signouts, @events);
+local *main::plugin_server_event = sub { push(@events, [ @_ ]) };
 my ($busy, $readonly, $fail_acl);
 $config{'webmin_login'} = 1;
 local *main::get_libvirt = sub { bless {}, 'LoginInventory' };
@@ -208,6 +209,9 @@ like(submit($confirm, { confirm => 1 }), qr/login_saved=remove$/, 'confirmed rem
 ok(!keys(%users) && !@{feature_machines({ key => 'webmin_login' }, [ $vm ])}, 'removal clears usage');
 is_deeply([ map { $_->[0] } @log ], [ qw(create_webmin_login reset_webmin_login remove_webmin_login) ],
 	  'only completed changes are logged');
+is_deeply([ map { $_->[0] } @events ], [ qw(create_webmin_login reset_webmin_login remove_webmin_login) ],
+	  'only completed login changes reach plugins');
+is_deeply($events[1]->[1], { uuid => $uuid, webmin_user => $name }, 'login event omits credentials');
 is_deeply($log[1]->[3], { name => $vm->{'name'}, username => $name }, 'log omits credentials');
 
 $config{'webmin_login'} = $plan->{'allow_webmin_login'} = 1;
@@ -300,6 +304,7 @@ for my $remote (0, 1) {
 	ok(!keys(%users), 'customer login removed');
 	}
 # Provisioning uses the same account store as the editor.
+@events = ();
 my $new_login = { uuid => $uuid, webmin_user => $name, webmin_user_hash => '$6$fixture' };
 {
 	local *acl::modify_user = sub {
@@ -334,4 +339,6 @@ ok(!$users{$name}, 'matching deletion removes the login and is safe to retry');
 $users{$name} = { name => $name, modules => [ $module_name ] };
 remove_vm_login($uuid, $job);
 ok($users{$name}, 'a replacement login survives cleanup');
+is_deeply([ map { $_->[0] } @events ], [ qw(create_webmin_login remove_webmin_login) ],
+	  'provisioning and cleanup report each successful change once');
 done_testing();

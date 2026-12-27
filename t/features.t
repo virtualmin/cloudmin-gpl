@@ -71,6 +71,7 @@ foreach my $dir (qw(sample hostonly)) {
 			return { name => 'admin', title => 'Backups & reports', html => 'Host data', for_master => 1 },
 			       { name => 'user', title => 'User', html => 'My data', for_owner => 1 };
 			}
+		sub on_server_operation_success { push(@sample::events, [ @_ ]) }
 		} : '';
 	write_file_contents("$root/cloudmin_feature.pl", qq{
 		$source
@@ -408,6 +409,7 @@ for my $remote (0, 1) {
 	write_file_contents("$root/cloudmin_feature.pl", q{
 		sub plugin_desc { 'Events' }
 		sub validate_new_server { push(@eventonly::checks, $_[0]); return undef }
+		sub on_server_operation_success { die "Test failure\n" }
 		1;
 		});
 	flush_webmin_caches();
@@ -415,7 +417,7 @@ for my $remote (0, 1) {
 	local $WebminCore::base_remote_user = 'api';
 	my $list = call_vm_api(1, 'features', {});
 	my ($plugin) = grep { $_->{id} eq 'plugin:eventonly' } @{$list->{features}};
-	is_deeply($plugin->{hooks}, [ qw(validate_new_server) ],
+	is_deeply($plugin->{hooks}, [ qw(validate_new_server on_server_operation_success) ],
 		  'the API lists the supported hooks of a lifecycle plugin');
 	}
 {
@@ -457,6 +459,36 @@ for my $remote (0, 1) {
 	my $id = $created->{id};
 	is(call_vm_api(1, 'create', { %input })->{id}, $id, 'retry reuses accepted job');
 	is(scalar(@eventonly::checks), 5, 'retry skips validation after submission');
+	is_deeply(\@sample::events, [], 'submission alone cannot trigger a completion hook');
+	my $warnings = '';
+	local $SIG{__WARN__} = sub { $warnings .= $_[0] };
+	my $worker = Cloudmin::VMs->new(jobs => $jobs);
+	$jobs->update($id, sub { push(@{$_[0]->{events}}, { step => 'define', state => 'running' }) });
+	ok($worker->finish($id, undef), 'a failing plugin cannot undo a completed creation');
+	like($warnings, qr/eventonly/, 'the warning identifies the failed plugin');
+	is(scalar(@sample::events), 1, 'the next plugin still runs');
+	my ($event, $vm, $job_id) = @{$sample::events[0]};
+	is_deeply([ $event, $vm->{name}, $job_id ], [ 'create', 'plugin-vm', $id ], 'created guest and job identified');
+	ok($vm->{uuid} && $vm->{uuid} eq $vm->{id}, 'VM action ID equals its UUID');
+	ok(!grep({ exists $vm->{$_} } qw(password_hash source_xml ssh_keys console_password)),
+		'no private request data in the event');
+	call_vm_api(1, 'create', { %input });
+	is(scalar(@sample::events), 1, 'completed retry sends no duplicate event');
+	my $early = call_vm_api(1, 'create', { %input, name => 'cancel-early', attempt => 'a' x 32 });
+	call_vm_api(1, 'cancel_cleanup', { job => $early->{id}, token => 'fixture', confirm => 1 });
+	ok(!$worker->finish($early->{id}, undef), 'cleanup cancels creation before commit');
+	is($jobs->get($early->{id})->{state}, 'cancelled', 'early cleanup completed');
+	is(scalar(@sample::events), 1, 'an uncommitted VM sends neither create nor delete');
+	my $manager = Cloudmin::VMManage->new(jobs => $jobs);
+	for my $action (qw(update snapshot_create backup restore clone delete)) {
+		my $new_id = substr(Cloudmin::Images::generate_id(), 0, 32);
+		$jobs->submit($new_id, $remote_user, 'guest:'.$vm->{id}, { %$vm, operation => $action });
+		$manager->complete($new_id);
+		is($sample::events[-1]->[0], $action, "completed $action is reported");
+		}
+	local $config{feature_plugins} = '';
+	plugin_server_event('start', $vm);
+	is($sample::events[-1]->[0], 'delete', 'disabled plugin receives no event');
 	}
 
 # A broken plugin can block provisioning. Its administrator must still be

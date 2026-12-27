@@ -12,7 +12,8 @@ use Fcntl qw(O_RDWR O_NOFOLLOW LOCK_EX LOCK_NB);
 
 # new(class, directory => path, lock_file => callback, unlock_file => callback,
 #     test_lock => callback, log => callback, [host_guard => callback],
-#     [admit => callback])
+#     [admit => callback], [event => callback])
+# event(operation, request, job_id) reports committed VM changes.
 # Constructs a lazy store; reading a fresh host creates no files. admit() may
 # reject new submissions; existing IDs and worker updates skip it.
 sub new
@@ -584,10 +585,25 @@ return [ sort { $b->{'created'} <=> $a->{'created'} }
 }
 
 # audit(self, action, job) Logs identity and the stored, redacted outcome, never
-# provisioning inputs.
+# provisioning inputs. Also reports committed VM changes to the event callback.
 sub audit
 {
 my ($self, $action, $job) = @_;
+# Software installation can finish later than the VM itself. Report it
+# separately so the plugin sees only one creation event.
+if ($self->{'event'}) {
+	my $operation;
+	if ($job->{'state'} eq 'complete') {
+		$operation = $action eq 'software_complete' ? 'software' :
+			$job->{'request'}->{'operation'} || 'create';
+		}
+	elsif ($action eq 'cancelled' && $job->{'cleanup_created'} &&
+	       $job->{'resources'}->{'software'} && !$job->{'cleanup_pending'}) {
+		# After the VM commits, only software setup can be cancelled.
+		$operation = 'delete';
+		}
+	$self->{'event'}->($operation, $job->{'request'}, $job->{'id'}) if $operation;
+	}
 $self->{'log'}->($action, 'vm', $job->{'id'}, {
 	name => $job->{'request'}->{'name'}, state => $job->{'state'},
 	owner => $job->{'owner'},

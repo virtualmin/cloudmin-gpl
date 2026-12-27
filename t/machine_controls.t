@@ -113,6 +113,8 @@ local *main::get_vm_service = sub { return {
 local *main::get_libvirt = sub { die "Not writable" unless $_[0];
 	return $adapter; };
 local *main::webmin_log = sub { push(@audit, [ @_ ]); };
+my @events;
+local *main::plugin_server_event = sub { push(@events, $_[0]) };
 my $input = { id => $uuid, token => 'fixture-token' };
 
 # Security and malformed requests must fail before a libvirt mutation or audit.
@@ -169,6 +171,7 @@ $adapter->{'vm'}->{'active'} = 1;
 $adapter->{'vm'}->{'state'} = 'running';
 ok(!eval { call_vm_api(1, 'start', { %$input }); 1 },
    'stale start request is rejected');
+is_deeply(\@events, [ 'start' ], 'only a successful power action notifies plugins');
 for my $action (qw(shutdown reboot)) {
 	is(call_vm_api(1, $action, { %$input })->{'action'}, $action,
 	   'running guest accepts power request');

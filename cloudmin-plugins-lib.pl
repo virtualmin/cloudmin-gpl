@@ -67,7 +67,8 @@ foreach my $info (get_all_module_infos()) {
 	# List only supported hooks, never arbitrary Perl functions.
 	my @hooks = grep { plugin_has_hook($dir, $_) }
 		qw(settings_links server_actions theme_sections feature_vms
-		   show_plan_inputs parse_plan_inputs list_plan_fields save_plan_fields validate_new_server);
+		   show_plan_inputs parse_plan_inputs list_plan_fields save_plan_fields
+		   validate_new_server on_server_operation_success);
 	# If an update removed the last usable hook, keep the plugin removable.
 	next unless @hooks || grep { $_ eq $dir } split(' ', $config{'feature_plugins'} // '');
 	my $root = module_root_directory($dir);
@@ -273,6 +274,23 @@ foreach my $dir (@plugins) {
 	my $values = plugin_plan_values($plan, $dir);
 	my $error = foreign_call($dir, 'validate_new_server', $server, $values);
 	die "$dir: $error\n" if $error;
+	}
+}
+
+# plugin_server_event(operation, request, [job_id]) notifies enabled plugins
+# after a successful change. One failed notification must not change the
+# result of the operation or prevent the next plugin from running.
+sub plugin_server_event
+{
+my ($operation, $request, $job_id) = @_;
+return unless $request->{'uuid'};
+local $main::error_must_die = 1;
+foreach my $dir (enabled_plugins('on_server_operation_success', 1)) {
+	eval {
+		foreign_call($dir, 'on_server_operation_success', $operation,
+			     plugin_server($request), $job_id);
+		};
+	warn "Cloudmin plugin $dir failed after $operation: $@" if $@;
 	}
 }
 

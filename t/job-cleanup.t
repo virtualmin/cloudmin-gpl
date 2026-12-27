@@ -79,6 +79,8 @@ return ( $jobs, $service, $adapter, $id );
 # Successful cleanup removes owned state; failed checks retain it for recovery.
 for my $case (qw(success changed fail)) {
 	my ($jobs, $service, $adapter, $id) = fixture();
+	my @events;
+	$jobs->{'event'} = sub { push(@events, $_[0]) };
 	$adapter->{$case} = 1;
 	Cloudmin::Software::run($service, $id);
 	my $job = $jobs->get($id);
@@ -106,6 +108,7 @@ for my $case (qw(success changed fail)) {
 		   "$case cleanup failure is recorded");
 		ok($job->{'cleanup_pending'},
 		   "$case retains recovery and reservation");
+		is_deeply(\@events, [], 'incomplete cleanup sends no delete event');
 		ok(!$adapter->{'volumes'},
 		   "$case cannot delete disks after a failed ownership or domain check");
 		delete $adapter->{$case};
@@ -114,6 +117,7 @@ for my $case (qw(success changed fail)) {
 		is($jobs->get($id)->{'state'}, 'cancelled',
 		   "$case cleanup can be retried");
 		}
+	is_deeply(\@events, [ 'delete' ], 'removing a committed guest sends one delete event');
 	}
 
 # A dead but unreaped worker must not block recovery or the disk queue.

@@ -155,6 +155,7 @@ lock_cloudmin_accounts(sub {
 	add_vm_login($request->{'uuid'}, $job, $name, $request->{'webmin_user_hash'});
 	});
 reload_miniserv();
+plugin_server_event('create_webmin_login', { uuid => $request->{'uuid'}, webmin_user => $name });
 }
 
 # vm_login_assignments() indexes logins by creation job and UUID.
@@ -204,6 +205,7 @@ my $removed = lock_cloudmin_accounts(sub {
 	});
 if ($removed) {
 	reload_miniserv();
+	plugin_server_event('remove_webmin_login', { uuid => $uuid, webmin_user => $removed });
 	}
 }
 
@@ -353,6 +355,8 @@ my $result = $jobs->lock('create-host', sub {
 	});
 if ($result->{'action'}) {
 	reload_miniserv();
+	plugin_server_event($result->{'action'}.'_webmin_login',
+			    { uuid => $uuid, webmin_user => $result->{'webmin_user'} });
 	}
 return $result;
 }
