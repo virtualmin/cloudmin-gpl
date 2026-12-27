@@ -319,10 +319,12 @@ my %cases = (
 		  [ '--name', 'new.example.com', '--template',
 		    'Default template',
 		    '--plan', 'Default plan', '--memory', '2G',
+		    '--webmin-user', 'customer', '--webmin-password-file', "$tmp/password",
 		    '--software', 'virtualmin-pro', '--serial-number-file', "$tmp/serial",
 		    '--license-key-file', "$tmp/password" ],
 		  { name => 'new.example.com', template => 'template-id',
 		    plan => 'plan-id', memory_mib => 2048, start => 1,
+		    webmin_user => 'customer', webmin_user_password => 'test-secret',
 		    software => 'virtualmin-pro', virtualmin_serial => '12345',
 		    virtualmin_key => 'test-secret' } ],
 	'clone-system' =>

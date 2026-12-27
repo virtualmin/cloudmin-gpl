@@ -1872,6 +1872,7 @@ apiaccess_action_create=Create virtual machines from allowed templates and plans
 apiaccess_action_status=Read the status of one of the account's jobs
 apiaccess_action_list=List the account's jobs
 apiaccess_action_delete=Delete a virtual machine created by this account
+apiaccess_action_webmin_login=Create a customer Webmin login when creating a virtual machine
 apiaccess_action_delete_disks=Also delete selected disks created with the virtual machine
 apiaccess_confirm=Delete this API account? Its virtual machines will be kept.
 apiaccess_confirm_selected=Delete the selected API accounts? Their virtual machines will be kept.

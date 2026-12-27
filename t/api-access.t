@@ -200,6 +200,13 @@ our %saved = ( admin => 0, noconfig => 1, api_id => $account, api_disabled => 0,
 		like($help->{delete}->{parameters}, qr/\bdisk\b/, 'disk grant exposes disk selection');
 		unlike($help->{create}->{parameters}, qr/\b(memory|disk|password-file)\b/,
 			'HTTP creation is limited to presets and inline credentials');
+		unlike($help->{create}->{parameters}, qr/webmin-user/, 'disabled feature stays out of help');
+		local $main::config{'webmin_login'} = 1;
+		like(api_action_help('review')->{'parameters'}, qr/webmin-password.*webmin-user/,
+		     'help lists enabled customer login options with both grants');
+		local $api_account->{'api_actions'} = 'create';
+		unlike(api_action_help('create')->{'parameters'}, qr/webmin-user/,
+		       'create alone has no customer login fields');
 		like($help->{create}->{parameters}, qr/ssh-key\.\.\./, 'multiple keys are supported');
 		like($help->{create}->{parameters}, qr/\[license-key\].*\[serial-number\]/,
 		     'creation help lists the per-VM license fields');

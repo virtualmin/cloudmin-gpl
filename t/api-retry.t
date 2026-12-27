@@ -60,7 +60,8 @@ require "$module_root_directory/lib/Cloudmin/CLI.pm";
 	   'retry normalization matches initial validation');
 	# A reused token cannot change the guest, image or installation mode.
 	for my $change ( { name => 'Other VM' }, { image => 'b' x 32 },
-			 { image => [ ] }, { install_source => 'iso' } ) {
+			 { image => [ ] }, { install_source => 'iso' },
+			 { webmin_user => 'different' } ) {
 		ok(!eval { call_vm_api(1, 'create',
 				       { %$input, %$change }); 1 },
 		   'a different VM cannot silently reuse a completed form');
@@ -194,6 +195,54 @@ require "$module_root_directory/lib/Cloudmin/CLI.pm";
 		is($saved->{'host_ssh_key'}, $enabled,
 		   'creation input cannot override module key policy');
 		}
+	my $store = Cloudmin::Presets->new(directory => tempdir(CLEANUP => 1),
+		access => sub {}, lock => sub { 1 }, unlock => sub {}, log => sub {});
+	local *main::get_presets = sub { $store };
+	local *main::foreign_require = sub {};
+	local *acl::get_user = sub { undef };
+	local *acl::check_password_restrictions = sub { undef };
+	local *acl::generate_random_id = sub { 'c' x 32 };
+	local *acl::encrypt_password = sub { '$6$fixture' };
+	my $blocked = $store->save('plan', { name => 'No customer accounts',
+		settings => { cpus => 1, memory_mib => 1024, disk_gib => 20 },
+		allow_webmin_login => 0 });
+	{
+		my %fields = ( token => 'fixture-token', webmin_user => 'fixture-customer',
+			       webmin_user_password => 'x' x 12 );
+		eval { call_vm_api(1, 'create', { %fields }) };
+		like($@, qr/login creation is disabled/, 'creation checks the host feature');
+		local $config{'webmin_login'} = 1;
+		$saved = undef;
+		for my $action (qw(review create)) {
+			my $input = Cloudmin::CLI::api_input($action, {
+				token => 'fixture-token', name => 'fixture', plan => $blocked->{'id'},
+				'webmin-user' => $fields{'webmin_user'}, 'webmin-password' => 'x' x 12 }, 0);
+			eval { call_vm_api(1, $action, $input) };
+			like($@, qr/plan does not allow/, "local $action respects the saved plan");
+			}
+		$store->update('plan', 'default', [ $blocked->{'id'} ]);
+		eval { call_vm_api(1, 'create', { %fields, allow_webmin_login => 1 }) };
+		like($@, qr/plan does not allow/, 'omitting the plan cannot override its permission');
+		ok(!$saved, 'denied login never submits a job');
+		call_vm_api(1, 'create', { token => 'fixture-token', plan => $blocked->{'id'} });
+		ok($saved && !$saved->{'webmin_user'}, 'the same plan still permits creation without a login');
+		$store->update('plan', 'default', [ Cloudmin::Presets::default_id() ]);
+		eval { call_vm_api(1, 'review', { %fields, webmin_user_password => 'short' }) };
+		like($@, qr/at least 12/, 'review checks the minimum Webmin password length');
+		{
+			local *acl::get_user = sub { +{ name => $_[0] } };
+			eval { call_vm_api(1, 'create', { %fields }) };
+			like($@, qr/already in use/, 'existing users are never assigned or replaced');
+			}
+		my $review = call_vm_api(1, 'review', { %fields });
+		ok(!exists($review->{'webmin_user_hash'}), 'review omits the customer hash');
+		my $job = call_vm_api(1, 'create', \%fields);
+		is($saved->{'webmin_user'}, 'fixture-customer', 'job stores the new login name');
+		is($saved->{'webmin_user_hash'}, '$6$fixture', 'worker receives only a hash');
+		ok(!exists($fields{'webmin_user_password'}) &&
+		   !exists($saved->{'webmin_user_password'}) &&
+		   !exists($job->{'webmin_user_hash'}), 'credentials stay private');
+	}
 	# Even an enabled module policy cannot add managed SSH
 	# keys to an ISO install.
 	local $config{'machine_host_ssh_key'} = 1;
@@ -203,9 +252,6 @@ require "$module_root_directory/lib/Cloudmin/CLI.pm";
 	   'installer never enables managed host access');
 	{
 		# Use the account's default Pro template and the remote field names.
-		my $store = Cloudmin::Presets->new(directory => $module_var_directory,
-			access => sub {});
-		local *main::get_presets = sub { $store };
 		local *main::require_cloudmin_license = sub {};
 		local $main::api_account = { api_id => 'b' x 32, api_actions => 'create',
 			api_templates => '*', api_plans => '*',
@@ -216,8 +262,22 @@ require "$module_root_directory/lib/Cloudmin/CLI.pm";
 		like($@, qr/Enter the Virtualmin Pro serial number and license key/,
 		     'a Pro creation without a license reports the missing fields');
 		ok(!$saved, 'no job was queued');
-		my $job = call_vm_api(1, 'create', { %vm,
+		my %login = ( 'webmin-user' => 'fixture-client', 'webmin-password' => 'x' x 12 );
+		eval { call_vm_api(1, 'create', { %vm, %login }) };
+		like($@, qr/webmin_login permission/, 'a VM creation grant alone cannot create host users');
+		local $main::api_account->{'api_actions'} = 'create webmin_login';
+		local $config{'webmin_login'} = 1;
+		{
+			local $main::api_account->{'api_plan'} = $blocked->{'id'};
+			for my $action (qw(review create)) {
+				eval { call_vm_api(1, $action, { %vm, %login }) };
+				like($@, qr/plan does not allow/, "API $action checks the account's default plan");
+				}
+			ok(!$saved, 'an API login grant cannot override the plan');
+			}
+		my $job = call_vm_api(1, 'create', { %vm, %login,
 			'serial-number' => '123', 'license-key' => 'fixture-key' });
+		is($saved->{'webmin_user'}, 'fixture-client', 'API permission allows a customer login');
 		is_deeply([ @$saved{qw(virtualmin_serial virtualmin_key)} ],
 			  [ '123', 'fixture-key' ], 'the corrected request supplies the installer license');
 		ok(!exists($job->{'virtualmin_serial'}) && !exists($job->{'virtualmin_key'}),

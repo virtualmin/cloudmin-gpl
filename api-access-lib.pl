@@ -1,7 +1,7 @@
 # Permissions for dedicated Cloudmin API accounts.
 use strict;
 use warnings;
-our (%text, $module_name, $module_root_directory, $remote_user, $api_account,
+our (%config, %text, $module_name, $module_root_directory, $remote_user, $api_account,
      $api_scope);
 
 # api_action_catalog() lists the actions an account can be granted. An extra
@@ -23,8 +23,8 @@ foreach my $group (
 	[ 'snapshots', 'host', qw(host_snapshots) ],
 	[ 'guest_keys', 'vm', qw(guest_ssh_keys add_guest_ssh_key
 				 remove_guest_ssh_key) ],
-	[ 'provisioning', 'account', qw(create delete),
-	  [ 'delete_disks', 'delete' ] ],
+	[ 'provisioning', 'account', 'create', [ 'webmin_login', 'create' ],
+	  'delete', [ 'delete_disks', 'delete' ] ],
 	[ 'provisioning', 'host', qw(clone capture_image) ],
 	[ 'jobs', 'account', qw(list status cancel cancel_cleanup recover
 				discard) ],
@@ -302,6 +302,8 @@ my %help;
 my $actions = Cloudmin::CLI::api_options(1);
 delete $actions->{'options'}->{'id'} unless $grant{'delete'};
 delete $actions->{'delete'}->{'disk'} unless $grant{'delete_disks'};
+delete @{$actions->{'create'}}{qw(webmin-user webmin-password)}
+	unless $grant{'webmin_login'} && ($config{'webmin_login'} // 0) eq '1';
 delete $actions->{'save_notification_rule'}->{'target'} unless $grant{'save_notification_target'};
 unless ($grant{'ssh_keys'}) {
 	delete $actions->{'clone'}->{'saved-key'};

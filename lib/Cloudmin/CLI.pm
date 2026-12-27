@@ -166,6 +166,11 @@ foreach my $verb (qw(create modify delete)) {
 	       group => 'API access', options => \%opts,
 	       confirm => $verb eq 'delete');
 	}
+my %login = (
+	'webmin-user' => option('s', help => 'New customer Webmin username on this host'),
+	'webmin-password-file' => option('file', field => 'webmin_user_password', secret => 1,
+		help => 'Webmin password file, or - to read from standard input'),
+	);
 my $creation = creation_options();
 # Filter public inventory records; select one exact guest for machine details.
 $add->('list-systems', 'machines', 'Lists the virtual machines on this host.',
@@ -411,6 +416,7 @@ $add->('create-system', 'create',
 						      'Created virtual machine %s', options => {
 							      %$creation,
 							      %software,
+							      %login,
 							      start => { %{$creation->{start}}, default => 1 },
 							      name =>
 								      option('s', required => 1, help =>
@@ -1263,7 +1269,8 @@ if ($remote) {
 	# Only approved presets control creation. Device edits need their own grants.
 	my $create = $actions{create};
 	$actions{create} = { map { $_ => $create->{$_} }
-		qw(name template plan password ssh-key serial-number license-key attempt) };
+		qw(name template plan password ssh-key webmin-user webmin-password
+		   serial-number license-key attempt) };
 	delete $actions{update}->{changes};
 	}
 $actions{review} = $actions{create};

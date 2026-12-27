@@ -149,11 +149,19 @@ my $owner = api_job_owner();
 my $job_owner = $api_account ? $owner : undef;
 # Remove plaintext from the caller's form hash before any logging or rendering.
 my $password = delete($input->{'password'});
+my $login_password = delete($input->{'webmin_user_password'});
+my $login = delete($input->{'webmin_user'});
 # Do not retain a password confirmation supplied by an API client either.
 delete($input->{'password_again'});
 # License credentials are per submission and never echoed by review or forms.
 my $serial = delete($input->{'virtualmin_serial'});
 my $license = delete($input->{'virtualmin_key'});
+# A VM creation grant alone cannot create a Webmin user on the host.
+my $new_login = defined($login) || defined($login_password) ||
+	($input->{'webmin_login'} // 0) eq '1';
+die "Creating a Webmin login requires the webmin_login permission\n"
+	if $new_login && ($action eq 'create' || $action eq 'review') && $api_account &&
+	   !api_has($api_account->{'api_actions'}, 'webmin_login');
 # Reject unsupported API versions before running any handler.
 die "Unsupported API version\n" if ($version ne '1');
 if ($api_account && $action eq 'options') {
@@ -514,7 +522,8 @@ if (
 	}
 if ($action eq 'review') {
 	# API clients may validate settings without submitting a creation job.
-	$input = resolve_creation_input($input);
+	$input = resolve_creation_input($input, $new_login);
+	prepare_vm_login($login, $login_password) if $new_login;
 	my $hash = get_vm_password_hash($jobs, $input, $password);
 	my $review = $service->prepare($input, undef, $hash);
 	# The browser receives only a status flag, never the retained hash.
@@ -632,12 +641,18 @@ if ($action eq 'create') {
 	my $job = $jobs->lock('create-host', sub {
 		my $existing = $jobs->get($id, $owner);
 		if (!$existing) {
-			$input = resolve_creation_input($input);
+			$input = resolve_creation_input($input, $new_login);
+			my $login_hash = $new_login
+				? prepare_vm_login($login, $login_password) : undef;
 			my $hash =
 				get_vm_password_hash($jobs, $input, $password);
 			my $request = $service->prepare($input, undef, $hash);
-			# Shared template defaults must not grant delegated
-			# creators host logins.
+			if ($new_login) {
+				$request->{'webmin_user'} = $login;
+				$request->{'webmin_user_hash'} = $login_hash;
+				}
+			# Only root can register the guest in Webmin Servers
+			# Index, even when a template requests registration.
 			$request->{'webmin_register'} = 0
 				if (($remote_user || '') ne 'root');
 			# Registering a guest must not bypass the host's
@@ -697,8 +712,7 @@ if ($action eq 'create') {
 				if (($input->{$kind} ||
 				     '') ne ($existing->{'request'}->{$kind} || ''));
 			}
-		# Reconnecting keeps the original name, image and installation
-		# source. A clean failure can be retried with a new attempt.
+		# A retry must identify the original VM and customer login.
 		my %identity;
 		foreach my $field (qw(name image install_source)) {
 			# Match the text normalization used when the
@@ -718,7 +732,8 @@ if ($action eq 'create') {
 		die "This form has already created ".
 			$existing->{'request'}->{'name'}.
 			". Reload the page to create another virtual machine\n"
-			if ($identity{'name'} ne $existing->{'request'}->{'name'} ||
+			if (($login // '') ne ($existing->{'request'}->{'webmin_user'} // '') ||
+			    $identity{'name'} ne $existing->{'request'}->{'name'} ||
 			    $identity{'image'} ne
 			    $existing->{'request'}->{'image'} ||
 			    $identity{'install_source'} ne (
@@ -936,17 +951,17 @@ return substr(MIME::Base64::encode_base64(pack('H*',
 					  ''), 0, 24);
 }
 
-# resolve_creation_input(input) applies the same template and SSH
-# key rules to a creation request and its preview.
+# resolve_creation_input(input, [new_login]) applies the same plan, template
+# and SSH key rules to a creation request and its preview.
 sub resolve_creation_input
 {
-my ($input) = @_;
+my ($input, $new_login) = @_;
 check_api_presets('create', $input) if $api_account;
 # API accounts add their keys to the template's keys. Other callers' keys
 # replace them.
 my $extra_keys = $api_account ? delete($input->{'ssh_keys'}) : undef;
-$input = get_presets($api_account)->resolve($input)
-	if ($input->{'template'} || $input->{'plan'});
+$input = get_presets($api_account)->resolve($input, 'create', $new_login)
+	if ($input->{'template'} || $input->{'plan'} || $new_login);
 if (length($extra_keys // '')) {
 	# Password-only templates cannot grant SSH keys.
 	die "The template does not allow SSH key login\n"

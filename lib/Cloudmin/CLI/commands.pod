@@ -361,6 +361,14 @@ C<--template> supplies creation defaults and C<--plan> supplies resource default
 
 C<--cpus> sets the CPU count. Bare C<--memory> values are MiB, and bare C<--disk> values are GiB; C<2G> and C<20G> are also accepted. C<--disk> sets the total disk capacity and cannot be smaller than the image requires.
 
+=item Customer access to Cloudmin
+
+Supply both C<--webmin-user> and C<--webmin-password-file> to create a customer Webmin login on this host. Omit both to skip login creation. The host and plan must allow new logins. If you omit C<--plan>, Cloudmin checks the default plan's login permission without applying its resource settings.
+
+Choose an unused username. The password must be at least 12 characters long and meet the host's Webmin password rules. Use C<--webmin-password-file -> to read the password from a pipe or redirected file. Only one option can read standard input.
+
+The customer can view only this virtual machine, use its normal power controls and open its consoles. The login is separate from the guest account and works with cloud images and installer ISOs. Deleting the machine removes its dedicated login.
+
 =item Guest access and networking
 
 For a cloud image, C<--username> names the initial administrator. C<--auth-type keys> requires SSH public keys, supplied with repeatable C<--ssh-key> options or C<--ssh-keys-file>. Use C<--auth-type password> with C<--password-file>, or C<both> with both password and keys. A password filename of C<-> reads standard input. Do not pass a password as a command argument.

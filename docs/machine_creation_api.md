@@ -249,20 +249,19 @@ attempt after failure and cleanup, or a fresh form for a separate creation reque
 For local root requests, `options.presets` lists saved `template` and `plan` entries and their default IDs.
 Pass `template` and/or `plan` to `review` or `create` to fill omitted settings.
 Explicit fields take precedence, including empty values and zero, except that
-`require-fqdn=0` cannot disable an enabled template hostname requirement. Local root calls do
-not automatically select the UI's default template or plan. Submit passwords,
+`require-fqdn=0` cannot override a template's hostname requirement. Local root requests
+use resource and guest settings only from presets you specify. Submit passwords,
 virtual machine names, hostnames and static guest addresses separately. Presets
 do not store passwords, license credentials or individual guest identities.
+
+The plan's `allow_webmin_login` permission controls whether Cloudmin can create a customer Webmin login. Plans saved without this field allow new logins when the host does. If you omit `plan`, local requests check the current default plan's permission without applying its resource settings. Remote requests use the API account's assigned default plan for both.
 
 A request that names a template can omit `pool` and `network`. For each one the
 template leaves on Automatic, Cloudmin prefers the resource named `default` and
 otherwise uses the first available one. A request without a template must
 supply both.
 
-Template and plan editors accept repeated saves from an earlier form, including
-one restored with browser Back. The latest submission replaces the displayed
-settings. Template sections preserve the current settings in other sections.
-Preset saves, copies and list actions do not require a revision value.
+Saving a template section preserves changes to other sections. The plan editor sends a `plan_revision` based on the original name, description, resources, login permission and plugin settings. Repeating an identical save is safe. If another administrator saved different values first, reload the plan before saving again.
 
 Bundled templates include Default Template and four Virtualmin variants:
 GPL and Pro, each with Apache or Nginx. The Virtualmin templates use full
@@ -406,7 +405,15 @@ or plan does not change that job. Reusing its token and attempt ID with the orig
 preset IDs returns the existing job. Changing either preset ID requires a new attempt
 after failure and cleanup, or a fresh token for a separate creation request.
 
-Over HTTPS, `create` and `review` accept `name`, `password`, `ssh-key`, `template`, `plan`, `serial-number`, `license-key` and `attempt`. The assigned template and plan supply the guest settings and resource limits.
+Over HTTPS, `create` and `review` accept `name`, `password`, `ssh-key`, `template`, `plan`, `serial-number`, `license-key`, `attempt`, `webmin-user` and `webmin-password`. The assigned template and plan supply the guest settings and initial resources.
+
+Supply both `webmin-user` and `webmin-password` to create a customer login on the Cloudmin host. Omit both to skip login creation. The browser default has no effect on API requests. When retrying a request, keep the original Webmin username. A retry reuses the original job and cannot change the password.
+
+The host must have `webmin_login=1` and the plan must allow new logins. To include a login in `review` or `create`, a remote API account needs both the `create` and `webmin_login` grants. The API account's IP restrictions do not apply to the customer's Webmin login.
+
+Choose a username that no Webmin or Unix account on this host uses. Use up to 64 characters, starting with a lowercase ASCII letter. The remaining characters can be lowercase ASCII letters, digits, underscores or hyphens. Cloudmin reserves `root`, `admin`, `sysadm` and `webmin`. The password must be at least 12 characters long and meet the host's Webmin password rules. The `review` action checks these values without creating a login.
+
+Cloudmin creates the login after defining the VM and before starting it. The customer can view only that VM. By default, they can start it, shut it down, reboot it, pause it, resume it, set automatic startup and open its graphical and serial consoles. Deleting the VM removes its dedicated login. Creating the login leaves guest credentials and guest Webmin registration unchanged.
 
 Local root requests can also specify `install-source` (`cloud` by default, or `iso`),
 `image` (Image Manager job ID or `catalogue:<id>`), `pool` (pool UUID), `cpus`, `memory`,
