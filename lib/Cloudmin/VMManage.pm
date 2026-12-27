@@ -1820,12 +1820,16 @@ return $jobs->run_worker($id, sub {
 			# atomic domain definition.
 			require_stopped($domain) if ($domain);
 			if ($r->{'operation'} eq 'delete') {
-				# Libvirt removes NVRAM; volume
-				# deletes follow undefine.
-				$adapter->undefine_domain($r->{'uuid'}) if (
-					$domain);
-				$adapter->removed_guest($r->{'uuid'},
+				# Undefining the VM also cleans up its access.
+				if ($domain) {
+					$adapter->undefine_domain($r->{'uuid'});
+					}
+				else {
+					# An earlier attempt may have removed
+					# the VM before cleaning up access.
+					$adapter->removed_guest($r->{'uuid'},
 							$r->{'creation_job'});
+					}
 				}
 			elsif ($r->{'xml'} && !$defined) {
 				# Validate the complete saved definition;

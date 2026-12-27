@@ -59,6 +59,13 @@ local *Cloudmin::Libvirt::additional_log = sub {
 	return $_[0]->{'uuid'};
 	}
 
+	# undefine(self, flags) drops the definition so the real adapter runs
+	# cleanup.
+	sub undefine
+	{
+	$_[0]->{'undefined'} = 1;
+	}
+
 	# get_name(self) supplies the deletion confirmation name.
 	sub get_name
 	{
@@ -438,13 +445,14 @@ local *Cloudmin::Libvirt::additional_log = sub {
 	# find_domain(self, uuid) returns the current guest or an absent result.
 	sub find_domain
 	{
-	return $_[0]->{'domains'}->{$_[1]};
+	my $domain = $_[0]->{'domains'}->{$_[1]};
+	return $domain && !$domain->{'undefined'} ? $domain : undef;
 	}
 
 	# list_all_domains(self, [flags]) supplies all guest references.
 	sub list_all_domains
 	{
-	return values %{$_[0]->{'domains'}};
+	return grep { !$_->{'undefined'} } values %{$_[0]->{'domains'}};
 	}
 
 	# list_all_storage_pools(self, [flags]) supplies the
@@ -491,7 +499,7 @@ local *Cloudmin::Libvirt::additional_log = sub {
 	{
 	return [ map { { macs => [ Cloudmin::Libvirt::extract_macs(
 		$_->{'xml'}) ] } }
-		 values %{$_[0]->{'domains'}} ];
+		 $_[0]->list_all_domains() ];
 	}
 
 	# get_host_capabilities(self) supplies CPU and memory limits.
@@ -515,17 +523,6 @@ local *Cloudmin::Libvirt::additional_log = sub {
 	return $self->{'domains'}->{$uuid};
 	}
 
-	# undefine_domain(self, uuid) removes the fixture guest definition.
-	sub undefine_domain
-	{
-	delete($_[0]->{'domains'}->{$_[1]});
-	}
-
-	# removed_guest(self, uuid, job) records managed-key cleanup.
-	sub removed_guest
-	{
-	$_[0]->{'keys_removed'}++;
-	}
 	package ManageImages;
 
 	# list(self) returns imported images that must remain immutable.
@@ -1205,17 +1202,22 @@ ok(!eval { request($m, 'grow_disk', { target => 'vda', disk_gib => 3 }); 1 },
 $images->{'images'} = [ ];
 
 # Deletion can recover after undefine without deleting a retained disk.
+my $creation_job = 'd' x 32;
+$d->{'xml'} =~ s{<devices>}{<metadata><cloudmin:vm xmlns:cloudmin="urn:cloudmin:vm:1"><cloudmin:job>$creation_job</cloudmin:job></cloudmin:vm></metadata><devices>};
+my @removals;
+$a->{'on_remove'} = sub { push(@removals, [ @_ ]) };
 $id = request($m, 'delete', { confirm_name => 'fixture', disks => [ 'vda' ] });
 $a->{'pool'}->{'volumes'}->{'root.qcow2'}->{'fail'} = 1;
 ok(!$m->run($id), 'partial deletion reports failure');
 ok(!$a->find_domain($uuid), 'guest undefined before disk deletion');
+is_deeply(\@removals, [ [ $uuid, $creation_job ] ], 'deletion cleans up guest access once');
 ok($jobs->get($id)->{'cleanup_pending'}, 'remaining disk cleanup recorded');
 delete($a->{'pool'}->{'volumes'}->{'root.qcow2'}->{'fail'});
 $jobs->update($id, sub { $_[0]->{'state'} = 'recovering'; });
 ok($m->run($id), 'disk cleanup resumes after guest is gone');
 ok(!$a->{'pool'}->{'volumes'}->{'root.qcow2'}, 'selected disk removed');
 ok($a->{'pool'}->{'volumes'}->{'extra.qcow2'}, 'unselected disk kept');
-ok($a->{'keys_removed'}, 'managed key cleanup called');
+is_deeply($removals[1], [ $uuid, $creation_job ], 'recovery retries cleanup for the original creation');
 is($jobs->get($id)->{'state'}, 'complete', 'recovered deletion completed');
 
 # Rechecking immediately before mutation rejects a VM started after submission.
