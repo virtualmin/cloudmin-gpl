@@ -2183,20 +2183,41 @@ foreach my $size ( [ 'memory_mib', 1024**2 ], [ 'disk_gib', 1024**3 ] ) {
 				       'aria-live' => 'polite' }));
 	}
 $page .= ui_hidden_table_end('vm_resources');
-# Hide the whole Access accordion in ISO mode. Credentials render in details.
+# An ISO installer sets up guest accounts itself. The host login row still
+# applies, so only the guest rows are marked as cloud-init.
 $page .= ui_hidden_table_start($text{'vm_step_access'},
-			       'width=100% data-vm-cloud-init="1"', 2,
+			       'width=100% data-vm-access="1"', 2,
 			       'vm_access',
 			       section_open('machine_create_sections',
 					    'access'));
 $page .= ui_table_row($text{'vm_username'},
 		      ui_textbox('username', $values{'username'}, 30, undef,
 				 undef,
-				 'data-vm-autosize'));
+				 'data-vm-autosize'),
+		      undef, undef, [ 'data-vm-cloud-init="1"' ]);
 $page .= ui_table_row($text{'vm_auth_type'},
 		      ui_select('auth_type', $values{'auth_type'},
 				[ map { [ $_,
-					  $text{'vm_auth_'.$_} ] } qw(keys password both) ]));
+					  $text{'vm_auth_'.$_} ] } qw(keys password both) ]),
+		      undef, undef, [ 'data-vm-cloud-init="1"' ]);
+if (($config{'webmin_login'} // 0) eq '1') {
+	my ($plan) = grep { $_->{'id'} eq $values{'plan'} }
+		     @{$presets->{'plan'}->{'entries'}};
+	my $allowed = $plan && ($plan->{'allow_webmin_login'} // 1);
+	$page .= ui_table_row($text{'features_webmin_login'},
+		ui_select_switch('webmin_login', $config{'webmin_login_default'} || 0, [
+			{ value => 0, label => $text{'index_no'} },
+			{ value => 1, label => $text{'index_yes'},
+			  desc => $text{'vm_webmin_login_desc'},
+			  fields => [
+				[ $text{'vm_webmin_user'}, ui_textbox('webmin_user',
+					'', 30, 0, 64, 'autocomplete="off"') ],
+				[ $text{'vm_webmin_user_password'},
+				  ui_password('webmin_user_password', '', 30,
+					0, undef, 'data-password autocomplete="new-password"') ]
+			  ] }
+		]), undef, undef, [ "id='vm_webmin_login_row'".($allowed ? '' : ' hidden') ], 1);
+	}
 $page .= ui_hidden_table_end('vm_access');
 # Hide the whole Software accordion in ISO mode. Only Module Configuration
 # decides whether it starts open; selecting a template leaves it as rendered.

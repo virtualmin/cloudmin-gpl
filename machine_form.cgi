@@ -13,7 +13,7 @@ error('Virtual machine changes are disabled in read-only mode')
 my $token = get_image_jobs()->form_token($remote_user);
 # Never populate password or license fields from request parameters.
 delete(
-	@in{qw(password password_again password_hash virtualmin_serial virtualmin_key)});
+	@in{qw(password password_again password_hash webmin_user_password virtualmin_serial virtualmin_key)});
 # Template and inventory failures use the error page before the normal header.
 my $options = eval {
 	# Reject old links to templates disabled by the host's

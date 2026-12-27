@@ -236,6 +236,16 @@ require "$module_root_directory/lib/Cloudmin/CLI.pm";
 			}
 		my $review = call_vm_api(1, 'review', { %fields });
 		ok(!exists($review->{'webmin_user_hash'}), 'review omits the customer hash');
+		require "$module_root_directory/cloudmin-progress.pl";
+		local $ENV{'REQUEST_METHOD'} = 'POST';
+		local *main::error_setup = local *main::show_machine_progress = sub {};
+		local *main::error_message = sub { $_[0] };
+		for my $enabled (0, 1) {
+			local %main::in = ( %fields, vm_operation => 'create', webmin_login => $enabled );
+			submit_machine('create');
+			is(exists($saved->{'webmin_user'}) ? 1 : 0, $enabled,
+			   'the form sends customer credentials only when a login is requested');
+			}
 		my $job = call_vm_api(1, 'create', \%fields);
 		is($saved->{'webmin_user'}, 'fixture-customer', 'job stores the new login name');
 		is($saved->{'webmin_user_hash'}, '$6$fixture', 'worker receives only a hash');

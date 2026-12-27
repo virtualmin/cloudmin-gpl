@@ -306,6 +306,19 @@
             form.querySelector('#vm_password_row').hidden = !password;
             fields.ssh_keys.disabled = !keys;
             fields.password.disabled = !password;
+            // The plan can block a login that the host selects by default.
+            const login = form.querySelector('#vm_webmin_login_row');
+            if (login) {
+                const plan = presets.plan.entries.find(
+                    entry => entry.id === fields.plan.value
+                );
+                login.hidden = !plan || Number(plan.allow_webmin_login ?? 1) === 0;
+                for (const field of login.querySelectorAll('select, input'))
+                    field.disabled = login.hidden;
+            }
+            // ISO installs only need Access when a host login is available.
+            const access = form.querySelector('[data-vm-access]');
+            if (access) access.hidden = installer && (!login || login.hidden);
             // Submit static addresses only when cloud-init is set up to
             // use them.
             for (const name of [

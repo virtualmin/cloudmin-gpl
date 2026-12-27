@@ -1300,12 +1300,10 @@ is_deeply([ $vm_form =~ /<details\b[^>]*data-name=['"](vm_\w+)['"]/g ],
 	  [ qw(vm_details vm_image vm_resources vm_access vm_software vm_network vm_boot) ],
 	  'optional sections appear in the expected order');
 unlike($vm_form, qr/vm_advanced/, 'the form has no combined advanced section');
-# The accordions carry the cloud-init marker themselves, without a wrapper.
-foreach my $section (qw(vm_access vm_software)) {
-	like($vm_form,
-	     qr/<details\b(?=[^>]*data-name=['"]$section['"])[^>]*data-vm-cloud-init="1"/,
-	     "the $section accordion hides as a whole in installer mode");
-	}
+# ISO installs skip automatic software setup but can still use a host login.
+like($vm_form,
+     qr/<details\b(?=[^>]*data-name=['"]vm_software['"])[^>]*data-vm-cloud-init="1"/,
+     'the software accordion hides as a whole in installer mode');
 unlike($vm_form, qr/<div\b[^>]*data-vm-cloud-init="1"[^>]*>\s*<details\b/,
        'no accordion is wrapped in a cloud-init div');
 # Show allocations and software without needing to expand their sections.
@@ -1480,6 +1478,25 @@ like($configured_form, qr/<option\b[^>]*value=['"]both['"][^>]*selected/,
      'template authentication is selected');
 is(scalar(() = $configured_form =~ /value=['"]random-fixture-secret['"]/g), 1,
    'generated password fills the single password field');
+unlike($configured_form, qr/name="webmin_login"/, 'customer logins default to unavailable');
+{
+	local $config{'webmin_login'} = 1;
+	local $config{'webmin_login_default'} = 1;
+	my $login = show_vm_form($configured_options,
+		{ webmin_user_password => 'never-echo-this' }, 'token');
+	my ($access) = $login =~ /(<details\b[^>]*data-name=['"]vm_access['"].*?)<\/details>/s;
+	like($access, qr/^<details\b[^>]*data-vm-access="1".*?name="username".*?name="auth_type".*?name="webmin_login"/s,
+	     'Access offers the Webmin login below the initial username and authentication');
+	my @guest_rows = $access =~ /<tr\b[^>]*data-vm-cloud-init="1"[^>]*>(.*?)<\/tr>/gs;
+	is_deeply([ map { /name="([^"]+)"/ } @guest_rows ], [ qw(username auth_type) ],
+		  'only the guest controls in Access depend on cloud-init');
+	is(scalar(() = $login =~ /name="webmin_login"/g), 1, 'the login switch appears only once');
+	like($login, qr/name="webmin_login".*?value="1" selected/s,
+	     'the host can select a new login by default');
+	like($login, qr/name="webmin_user"/, 'the form asks for a new login name');
+	like($login, qr/name="webmin_user_password"/, 'the login has a separate password');
+	unlike($login, qr/never-echo-this/, 'the form discards submitted login passwords');
+}
 my $redisplayed = show_vm_form($configured_options,
 			       { action => 'create', username => 'alice',
 				 auth_type => 'keys' },

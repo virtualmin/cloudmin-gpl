@@ -18,6 +18,11 @@ my $created = eval {
 	die "Unknown virtual machine form action\n"
 		if (($in{'vm_operation'} || '') ne $operation);
 	delete($in{'vm_operation'});
+	# A password manager may fill hidden fields even when no login was
+	# requested.
+	if ($operation eq 'create' && ($in{'webmin_login'} // 0) ne '1') {
+		delete @in{qw(webmin_user webmin_user_password)};
+		}
 	# Normalize clone checkboxes and ignore an unchecked separate hostname.
 	if ($operation eq 'clone') {
 		$in{'hostname'} = '' if (!$in{'hostname_set'});
@@ -30,7 +35,7 @@ my $created = eval {
 my $error = error_message($@);
 # Discard submitted secrets before rendering either an error or progress.
 delete(
-	@in{qw(password password_again password_hash virtualmin_serial virtualmin_key)});
+	@in{qw(password password_again password_hash webmin_user_password virtualmin_serial virtualmin_key)});
 if (!$created) {
 	# Escape backend text and add the known recovery links.
 	my $html = error_html($error);

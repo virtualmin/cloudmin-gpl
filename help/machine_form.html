@@ -2,8 +2,21 @@
 
 <p>Use a cloud image for automatic guest setup, or an installer ISO to install
 the operating system yourself. Templates supply image, login and network
-settings; plans supply CPU, memory and disk size. Review these defaults before
+settings. Plans set the CPU count, memory and disk size. Review these defaults before
 creating the machine.</p>
+
+<p>If the host and plan allow it, you can create a customer Webmin login with
+either a cloud image or an installer ISO. The customer signs in to Cloudmin on
+this host to view this machine, control its power and open its consoles.
+Cloudmin creates the login before the machine starts. Deleting the machine
+also removes its dedicated login.</p>
+
+<p>Choose a username that no Webmin or Unix account on this host uses. Start
+with a letter and use up to 64 characters in total. Only lowercase letters
+from a to z, digits, underscores and hyphens are allowed. Cloudmin reserves
+<tt>root</tt>, <tt>admin</tt>, <tt>sysadm</tt> and <tt>webmin</tt>.
+The password must be at least 12 characters long and meet the host's Webmin
+password rules. The login is separate from accounts inside the machine.</p>
 
 <p>Cloud images configure the hostname, initial account and networking on first
 boot. Non-root administrators receive sudo access. The guest agent is installed

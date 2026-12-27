@@ -87,6 +87,7 @@ function fixture(options, source, image, presets = {}) {
         '#vm_keys_row': {},
         '#vm_password_row': {},
         '#vm_hostname_row': {},
+        '[data-vm-access]': {},
         '[data-vm-source-empty]': {},
         '[data-vm-installer]': {},
         '[type="submit"]': {}
@@ -232,6 +233,7 @@ f.elements.install_source.value = 'iso';
 f.update();
 assert.equal(f.elements.image.value, 'setup');
 assert.equal(f.cloud.hidden, true);
+assert.equal(f.nodes['[data-vm-access]'].hidden, true, 'ISO hides empty Access');
 for (const name of [
     'username',
     'password',
@@ -249,6 +251,7 @@ for (const name of [
 // Switching back restores the image and current cloud-init field choices.
 f.elements.install_source.value = 'cloud';
 f.update();
+assert.equal(f.nodes['[data-vm-access]'].hidden, false, 'cloud images restore Access');
 assert.equal(
     f.elements.image.value,
     'cloud-b',
@@ -489,7 +492,11 @@ const resources = fixture(options, 'cloud', 'cloud-a', {
     },
     plan: {
         entries: [
-            {id: 'small', settings: {cpus: 1, memory_mib: 512, disk_gib: 10}},
+            {
+                id: 'small',
+                allow_webmin_login: 0,
+                settings: {cpus: 1, memory_mib: 512, disk_gib: 10}
+            },
             {
                 id: 'default',
                 settings: {cpus: 2, memory_mib: 2048, disk_gib: 20}
@@ -556,8 +563,15 @@ assert.equal(
     'template changes preserve the entered hostname'
 );
 // Plans still update each quantity and its multiplier together.
+const loginFields = [{value: '1'}, {}, {}];
+const loginRow = {querySelectorAll: () => loginFields};
+resources.nodes['#vm_webmin_login_row'] = loginRow;
+const accessSection = resources.nodes['[data-vm-access]'];
 resources.elements.plan.value = 'small';
 resources.update({target: {name: 'plan'}});
+assert.equal(loginRow.hidden, true);
+assert.equal(accessSection.hidden, false, 'guest settings remain available for a restricted plan');
+assert.ok(loginFields.every(field => field.disabled), 'blocked plans omit all login fields');
 assert.equal(resources.elements.cpus.value, '1');
 assert.equal(
     Number(resources.elements.memory_mib.value) *
@@ -581,6 +595,10 @@ for (const [plan, memory, memoryUnit, disk, diskUnit] of [
 ]) {
     resources.elements.plan.value = plan;
     resources.update({target: {name: 'plan'}});
+    assert.equal(loginRow.hidden, plan === 'small');
+    assert.ok(loginFields.every(field => field.disabled === loginRow.hidden),
+        'only allowed plans submit login fields');
+    assert.equal(loginFields[0].value, '1', 'the original selection is retained');
     assert.equal(resources.elements.memory_mib.value, memory, plan + ' memory');
     assert.equal(
         resources.elements.memory_mib_units.value,
@@ -594,6 +612,21 @@ for (const [plan, memory, memoryUnit, disk, diskUnit] of [
         plan + ' disk unit'
     );
 }
+// Changing media or plans must never submit an unavailable login.
+resources.elements.install_source.value = 'iso';
+resources.update();
+assert.equal(accessSection.hidden, false, 'ISO allows the host login');
+assert.equal(resources.elements.username.disabled, true);
+assert.equal(resources.elements.auth_type.disabled, true);
+assert.ok(loginFields.every(field => !field.disabled));
+resources.elements.plan.value = 'small';
+resources.update({target: {name: 'plan'}});
+assert.equal(accessSection.hidden, true, 'ISO hides Access when the plan blocks logins');
+assert.ok(loginFields.every(field => field.disabled));
+resources.elements.plan.value = 'default';
+resources.update({target: {name: 'plan'}});
+assert.equal(accessSection.hidden, false, 'switching back restores the host login');
+assert.ok(loginFields.every(field => !field.disabled));
 // Summary chips use translated labels with the current form values.
 const labels = {
     resources: '$1 CPU, $2 memory, $3 disk',

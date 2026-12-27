@@ -364,6 +364,18 @@ my $options =
 		  { template => $store->list('template'), plan =>
 								  $store->list('plan') } };
 my $create = show_vm_form($options, { template => $tid }, 'token');
+{
+	local $config{'webmin_login'} = local $config{'webmin_login_default'} = 1;
+	my $hidden = show_vm_form($options, {}, 'token');
+	like($hidden, qr/id='vm_webmin_login_row' hidden/, 'selected plan overrides a host default');
+	my $allowed = show_vm_form($options, { plan => Cloudmin::Presets::default_id() }, 'token');
+	unlike($allowed, qr/id='vm_webmin_login_row' hidden/, 'permitted plan exposes the login switch');
+	like($allowed, qr/name="webmin_login".*?value="1" selected/s, 'permitted plan uses the host default');
+	$store->save('plan', preset_form_record('plan', { %{$edit->{'settings'}}, id => $id,
+		name => $edit->{'name'}, description => $edit->{'description'},
+		login_present => 1, allow_webmin_login => 1 }, $store->get('plan', $id)));
+	is($store->get('plan', $id)->{'allow_webmin_login'}, 1, 'checking the permission restores it');
+	}
 like($create, qr/name="plan"/, 'creation has a plan selector');
 unlike($create, qr/>Custom<|Use module defaults/,
        'creation has only named presets');
