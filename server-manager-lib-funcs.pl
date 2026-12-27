@@ -5,6 +5,7 @@ use strict;
 use warnings;
 use File::Basename ();
 use Cwd ();
+use Fcntl qw(O_WRONLY O_CREAT O_NOFOLLOW LOCK_EX);
 # Load ACL helpers once, even when callers use different paths.
 require(
 	Cwd::abs_path(File::Basename::dirname(__FILE__).
@@ -84,6 +85,14 @@ my ($file, @options) = @_;
 die "Changes are disabled in read-only mode\n" if (is_readonly_mode());
 die "Cloudmin needs Webmin file locking enabled for $file\n"
 	if (!can_lock_file($file));
+# Two settings saves can both see an empty Webmin lock file before either
+# writes its PID. Serialize acquisition only. Webmin holds the actual lock.
+my $guard;
+if ($module_config_directory && File::Basename::dirname($file) eq $module_config_directory) {
+	sysopen($guard, "$module_var_directory/settings.lock",
+		O_WRONLY | O_CREAT | O_NOFOLLOW, 0600) or die "Cannot open settings lock: $!\n";
+	flock($guard, LOCK_EX) or die "Cannot lock settings: $!\n";
+	}
 local $main::error_must_die = 1;
 return lock_file($file, @options);
 }

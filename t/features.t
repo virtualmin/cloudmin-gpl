@@ -6,6 +6,7 @@ use CloudminTest;
 use WebminCore;
 use Test::More;
 use File::Temp qw(tempdir);
+use POSIX ();
 our (%access, %config, %in, %module_info, %text, $module_config_directory,
      $module_name, $remote_user, $config_directory, $module_var_directory,
      $root_directory, $module_root_directory);
@@ -264,4 +265,38 @@ $readonly = 0;
 	like(features('edit'), qr/value="plugin:broken"[^>]*disabled/, 'a broken plugin cannot be enabled');
 	}
 
+# Release two editors together after both have read the same plan revision.
+{
+	my $store = get_presets();
+	my $id = Cloudmin::Presets::default_id();
+	my $plan = $store->get('plan', $id);
+	my $revision = Cloudmin::Presets::plan_revision($plan);
+	pipe(my $ready, my $writer) or die $!;
+	pipe(my $start, my $signal) or die $!;
+	my @editors;
+	for my $edit ({ allow_webmin_login => 0 },
+		      { settings => { %{$plan->{'settings'}}, cpus => 3 } }) {
+		my $pid = fork();
+		die $! unless defined $pid;
+		if (!$pid) {
+			close($signal);
+			alarm(10);
+			close($writer);
+			<$start>;
+			eval { $store->save('plan', { %$plan, %$edit, plan_revision => $revision }) };
+			POSIX::_exit(!$@ ? 0 : $@ =~ /plan changed/ ? 1 : 2);
+			}
+		push(@editors, $pid);
+		}
+	close($writer);
+	<$ready>;
+	close($signal);
+	my @status = map { waitpid($_, 0); $? } @editors;
+	is_deeply([ sort { $a <=> $b } @status ], [ 0, 1 << 8 ],
+		  'only one simultaneous plan edit succeeds and the other reports a conflict');
+	my $saved = $store->get('plan', $id);
+	is($saved->{'allow_webmin_login'}, $status[0] ? 1 : 0, 'the winning login permission survives');
+	is($saved->{'settings'}->{'cpus'}, $status[1] ? $plan->{'settings'}->{'cpus'} : 3,
+	   'the winning CPU limit survives');
+	}
 done_testing();
