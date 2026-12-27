@@ -21,11 +21,29 @@ Remove snapshots and backup checkpoints before changing the disk layout.</p>
 If the running and saved drive settings differ, shut down the machine
 before changing its ISO.</p>
 
-<p>The access section of the machine editor manages guest passwords and, in Pro,
-SSH keys. Password resets need a running machine and a responding guest agent.
+<p>Changing guest passwords requires a running machine and a responding
+guest agent. The same applies to SSH key changes in Pro.
 Choose an account or enter its name. The configured login and manual entry
 remain available if account discovery fails. SSH login settings stay unchanged.
 Services using that account's system password also use the new password.</p>
+
+<p>Administrators can manage one customer Webmin login for a machine created
+by Cloudmin on this host, even while the machine is stopped. To add a login,
+both the host and the machine's original plan must allow new logins. If the
+machine was created without a plan, Cloudmin checks the current default plan.</p>
+
+<p>The customer can view only this machine. By default, they can start it,
+shut it down, reboot it, pause it, resume it, set it to start at boot and
+open its graphical and serial consoles.</p>
+
+<p>The Webmin password must be at least 12 characters long and meet the host's
+password rules. If the login is locked, unlock it before resetting the password.</p>
+
+<p>Even when new logins are disabled, administrators can reset the password or
+remove the login. Both actions sign the customer out of Webmin and leave guest
+accounts unchanged. Deleting the machine also removes its dedicated login.
+Cloudmin keeps the account if it has access to other Webmin modules or if
+it cannot tell which login belongs to the machine.</p>
 
 <p>Forced power-off and hard reset can lose data. Deletion permanently removes
 the selected disks. Keeping writable disks needs a clean shutdown. Deleting all

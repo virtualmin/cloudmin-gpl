@@ -206,4 +206,126 @@ if ($removed) {
 	reload_miniserv();
 	}
 }
+
+# vm_login_editor(vm) returns the local VM and login details needed for edits.
+# Host and plan permissions apply only when adding a login.
+sub vm_login_editor
+{
+my ($vm) = @_;
+my $job = ($vm->{'cloudmin'} || {})->{'job'} // '';
+return unless ($config{'libvirt_uri'} || 'qemu:///system') eq 'qemu:///system' &&
+	      $job =~ /\A[a-f0-9]{32}\z/;
+my $uuid = $vm->{'uuid'};
+my $user = vm_login_user($uuid, $job);
+if (!$user) {
+	return unless ($config{'webmin_login'} // 0) eq '1';
+	my $creation = get_vm_jobs()->get($job) || return;
+	my $request = $creation->{'request'};
+	return unless ($request->{'uuid'} // '') eq $uuid;
+	# A VM created without a plan uses the current default plan's
+	# permission.
+	my $plans = get_presets(1)->list('plan');
+	my $id = $request->{'plan'} || $plans->{'default'};
+	my ($plan) = grep { $_->{'id'} eq $id } @{$plans->{'entries'}};
+	return unless $plan && $plan->{'allow_webmin_login'};
+	}
+return { job => $job, uuid => $uuid, user => $user };
+}
+
+# vm_login_scope(editor, [removing]) ties a token to the caller, VM and login.
+# A password change invalidates open forms. Removal needs separate confirmation.
+sub vm_login_scope
+{
+my ($editor, $removing) = @_;
+my $user = $editor->{'user'} || {};
+return join("\0", api_job_owner(), 'vm-login', @$editor{qw(uuid job)},
+	    $user->{'name'} // '', $user->{'pass'} // '', $removing ? 'remove' : 'edit');
+}
+
+# vm_login_locked(user) recognizes Webmin's disabled and pending logins.
+sub vm_login_locked
+{
+my ($user) = @_;
+return $user->{'pass'} eq '*LK*' || $user->{'pass'} =~ /^!/;
+}
+
+# save_vm_login(input, [action, vm_grant]) rechecks the VM and its login
+# under lock before applying a browser or API request.
+sub save_vm_login
+{
+my ($input, $operation, $vm_grant) = @_;
+my $password = delete $input->{'webmin_user_password'};
+if ($vm_grant) {
+	die "Virtual machine changes are disabled in read-only mode\n" if is_readonly_mode();
+	require_cloudmin_license();
+	}
+else {
+	require_access('manage');
+	}
+my $uuid = $input->{'id'} // '';
+die "Invalid virtual machine ID\n"
+	unless $uuid =~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
+local $main::error_must_die = 1;
+my $jobs = get_vm_jobs();
+my $result = $jobs->lock('create-host', sub {
+	$jobs->assert_guest_available($uuid);
+	my $vm = get_libvirt()->get_domain($uuid, 1);
+	die "Virtual machine not found\n" unless $vm && $vm->{'uuid'} eq $uuid;
+	foreign_require('acl', 'acl-lib.pl');
+	return lock_cloudmin_accounts(sub {
+		my $editor = vm_login_editor($vm) ||
+			die "Webmin login is unavailable for this virtual machine\n";
+		my $forms = get_image_jobs();
+		my $user = $editor->{'user'};
+		my $remove = $operation ? $operation eq 'delete_webmin_login' : $input->{'remove_login'};
+		my $confirmed = $remove && $input->{'confirm'};
+		# API requests send yes=1 with the current revision. The browser
+		# receives a separate token with the removal prompt.
+		$forms->check_token(vm_login_scope($editor, !$operation && $confirmed),
+			$operation ? $input->{'revision'} : $input->{'token'});
+		# An API request to create a login must never reset an existing
+		# password, even if another request created the login first.
+		if ($operation) {
+			die "A Webmin login already exists for this machine\n"
+				if $user && $operation eq 'create_webmin_login';
+			die "No Webmin login for this machine\n"
+				if !$user && $operation ne 'create_webmin_login';
+			}
+		my ($action, $name);
+		if ($remove) {
+			die "No Webmin login to remove\n" unless $user;
+			$name = $user->{'name'};
+			return { name => $name, vm => $vm->{'name'},
+				 token => $forms->form_token(vm_login_scope($editor, 1)) }
+				unless $confirmed;
+			acl::delete_user($name);
+			$action = 'remove';
+			}
+		elsif ($user) {
+			$name = $user->{'name'};
+			die "This Webmin login is locked. Unlock it before resetting the password.\n"
+				if vm_login_locked($user);
+			$user->{'pass'} = cloudmin_login_hash($name, $password, 12);
+			acl::modify_user($name, $user);
+			my %mini;
+			get_miniserv_config(\%mini);
+			acl::delete_session_user(\%mini, $name) if $mini{'session'};
+			$action = 'reset';
+			}
+		else {
+			$name = $input->{'webmin_user'};
+			my $hash = prepare_vm_login($name, $password);
+			add_vm_login($uuid, $editor->{'job'}, $name, $hash);
+			$action = 'create';
+			}
+		webmin_log($action.'_webmin_login', 'vm', $uuid,
+			   { name => $vm->{'name'}, username => $name });
+		return { action => $action, id => $uuid, webmin_user => $name };
+		});
+	});
+if ($result->{'action'}) {
+	reload_miniserv();
+	}
+return $result;
+}
 1;

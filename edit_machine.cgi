@@ -52,6 +52,31 @@ if (($in{'action'} || '') eq 'reset_password') {
 error($text{'acl_denied'}) if (!can_access('host') &&
 			       ($in{'action'} || $in{'delete'} || defined($in{'delete_disk'}) ||
 				$in{'shutdown_requested'}));
+if (($in{'action'} || '') eq 'webmin_login') {
+	error_setup($text{'vm_login_error'});
+	my $result = eval {
+		die "Use POST for virtual machine changes\n"
+			unless ($ENV{'REQUEST_METHOD'} || '') eq 'POST';
+		save_vm_login(\%in);
+		};
+	error(error_html(error_message($@))) unless $result;
+	my $url = 'edit_machine.cgi?id='.urlize($in{'id'}).
+		  '&vm_edit_tabs=access&vm_access_tabs=webmin_password';
+	if ($result->{'action'}) {
+		redirect($url.'&login_saved='.$result->{'action'});
+		}
+	else {
+		ui_print_header(undef, $text{'vm_login_remove'}, '');
+		print ui_confirmation_form('edit_machine.cgi',
+			text('vm_login_confirm', html_escape($result->{'name'}),
+			     html_escape($result->{'vm'})),
+			[ [ 'id', $in{'id'} ], [ 'token', $result->{'token'} ],
+			  [ 'action', 'webmin_login' ], [ 'remove_login', 1 ] ],
+			[ [ 'confirm', $text{'vm_login_remove'} ] ]);
+		ui_print_footer($url, $text{'vm_edit_return'});
+		}
+	exit;
+	}
 # Every form uses the same controller validation as API and CLI callers.
 if (($ENV{'REQUEST_METHOD'} || '') eq 'POST' && $in{'action'}) {
 	my $job = eval {

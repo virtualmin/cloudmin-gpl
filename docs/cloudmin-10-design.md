@@ -199,7 +199,15 @@ use HTTPS and verify the publisher's SHA-256 or SHA-512 checksum before import.
 Existing volumes are never overwritten. Signature verification is planned.
 The release needs a catalogue maintainer and an update schedule.
 
-Machine templates save image, storage, network, guest access, software and boot defaults. Resource plans save CPU, memory and system disk size. Both fill the creation form, where administrators can change their values. Editing a preset affects future forms; existing virtual machines and submitted jobs keep their settings.
+Machine templates set defaults for images, storage, networking, guest accounts, software and boot options. Resource plans set the initial CPU count, memory and system disk size. Administrators can override these defaults during creation. Changing the defaults leaves existing machines and submitted jobs unchanged.
+
+Customer Webmin logins are disabled by default. Administrators can enable them on the host and choose whether to preselect login creation in the browser. Each login requires a new username and password. Cloudmin creates the login on the host after defining the machine and before starting it. If creation rolls back, Cloudmin removes the login with the machine.
+
+The host and plan must both allow new logins. To add a login to an existing local machine, Cloudmin checks the current permission on the plan used to create it. If creation used no plan, Cloudmin checks the current default plan.
+
+Each customer login grants access to one machine. Cloudmin counts a machine when its UUID and creation job ID match the login's saved permissions. On deletion, Cloudmin removes the login only if it can identify a single dedicated account. It keeps accounts with additional modules, a different assignment or a duplicate login for the same machine.
+
+Administrators can reset a customer's Webmin password or remove the login even when the machine is stopped or new logins are disabled. Both actions end the customer's Webmin sessions and leave guest accounts unchanged. If the login is locked, an administrator must unlock it before resetting the password.
 
 Presets use Webmin configuration files, host access controls, form tokens, locking and audit logging. Reading presets does not create configuration files.
 

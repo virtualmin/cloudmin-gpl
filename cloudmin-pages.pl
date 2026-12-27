@@ -3140,15 +3140,49 @@ return ui_tabs_start([
 ], 'vm_edit_tabs', $tab || 'resources', 1);
 }
 
-# show_vm_access(vm, token, input) renders permitted guest access forms. Call
+# show_vm_login_form(vm, input) offers creation for a new customer login
+# or password reset and removal for an existing one.
+sub show_vm_login_form
+{
+my ($vm, $in) = @_;
+local $main::error_must_die = 1;
+my $saved = $in->{'login_saved'} // '';
+my $notice = $saved =~ /\A(?:create|reset|remove)\z/
+	? ui_alert_box($text{'vm_login_'.$saved.'_done'}, 'success', undef, undef, '')
+	: '';
+my $editor = vm_login_editor($vm);
+# Show the removal notice even if the host or plan now blocks new logins.
+return $notice || undef unless $editor;
+my $user = $editor->{'user'};
+my $token = get_image_jobs()->form_token(vm_login_scope($editor));
+my $username = $user ? html_escape($user->{'name'})
+	: ui_textbox('webmin_user', '', 30, 0, 64, 'autocomplete="off"');
+my $help = $text{$user ? 'vm_login_reset_desc' : 'vm_webmin_login_desc'};
+my @save = ( [ undef, $text{$user ? 'vm_password_reset' : 'vm_login_create'} ] );
+my @remove = $user ? ( [ 'remove_login', $text{'vm_login_remove'} ] ) : ();
+return $notice.ui_page_start().
+       ui_tag('div', ui_p(html_escape($help)), { class => 'vui_ui_block' }).
+       ui_form_start('edit_machine.cgi', 'post', undef, 'id="vm-webmin-login-form"').
+       ui_hidden('id', $vm->{'uuid'}).ui_hidden('token', $token).
+       ui_hidden('action', 'webmin_login').
+       ui_hidden('vm_edit_tabs', 'access').ui_hidden('vm_access_tabs', 'webmin_password').
+       ui_table_start(undef, 'width=100%', 2).
+       ui_table_row($text{'vm_webmin_user'}, $username).
+       ui_table_row($text{'vm_password_new'},
+		    ui_password('webmin_user_password', '', 30, 0, undef,
+				'data-password autocomplete="new-password"')).
+       ui_table_end().ui_form_grouped_buttons([ \@save, \@remove ]).
+       ui_form_end().ui_page_end();
+}
+
+# show_vm_access(vm, token, input) renders permitted access forms. Call
 # after the page header has loaded the theme's widget implementations.
 sub show_vm_access
 {
 my ($vm, $token, $in) = @_;
-# Both Access forms share discovery, including failures, for
-# this rendering only.
+# Discover guest accounts once for both guest forms.
 local $guest_login_accounts_cache = { };
-my ($password, $ssh);
+my ($password, $ssh, $webmin);
 # Password grants apply to this guest, including assigned delegates.
 if (can_access('password', $vm->{'uuid'})) {
 	$password = ($in->{'password_saved'}
@@ -3173,36 +3207,43 @@ if (can_access('host') && has_ssh_key_manager()) {
 elsif (can_access('host') && show_pro_features()) {
 	$ssh = show_guest_ssh_preview($vm);
 	}
+# A guest password grant never permits changes to host Webmin accounts.
+if (can_access('manage') && ($vm->{'cloudmin'} || {})->{'job'}) {
+	$webmin = eval { show_vm_login_form($vm, $in) };
+	$webmin = ui_alert_box(error_html(error_message($@)), 'warn') if $@;
+	}
 # Preserve old password-reset links within the new nested Access tabs.
 return show_vm_access_tabs($password, $ssh,
 			   $in->{'password_reset'}
 				   ? 'password'
-				   : $in->{'vm_access_tabs'});
+				   : $in->{'vm_access_tabs'}, $webmin);
 }
 
-# show_vm_access_tabs(password_html, ssh_html, [tab]) groups guest login tools.
+# show_vm_access_tabs(password_html, ssh_html, [tab], [webmin_html]) groups
+# guest credentials and the host Webmin login.
 # Undefined content omits a tool; tab defaults to the first permitted tool.
 sub show_vm_access_tabs
 {
-my ($password, $ssh, $tab) = @_;
+my ($password, $ssh, $tab, $webmin) = @_;
 # Build only the tools allowed by the current session and edition.
-my @tabs;
-push(@tabs, [ 'password',
-	      $text{'vm_access_password'} ]) if (defined($password));
-push(@tabs, [ 'ssh_keys', $text{'keys_guest_title'} ]) if (defined($ssh));
-# Omit the group when the session has no guest access tools.
+my %content = ( password => $password, ssh_keys => $ssh, webmin_password => $webmin );
+my @tabs = grep { defined($content{$_->[0]}) }
+	( [ 'password', $text{'vm_access_password'} ],
+	  [ 'ssh_keys', $text{'keys_guest_title'} ],
+	  [ 'webmin_password', $text{'vm_webmin_user_password'} ] );
 return '' if (!@tabs);
 # A saved tab may be unavailable after a permission or edition change.
 $tab = $tabs[0]->[0] if (!grep { $_->[0] eq ($tab || '') } @tabs);
 # Nested tabs must not change the selected outer editor tab.
 local $main::ui_tabs_selected = $main::ui_tabs_selected;
-my $html = ui_tag('div', ui_p(html_escape($text{'vm_access_intro'})),
+my $intro = $text{defined($webmin) ? 'vm_access_intro_host' : 'vm_access_intro'};
+my $html = ui_tag('div', ui_p(html_escape($intro)),
 		  { class => 'vui_ui_block' }).
 	   ui_tabs_start(\@tabs, 'vm_access_tabs', $tab, 1);
 # Each pane retains its own form and submits only its own operation.
 foreach my $entry (@tabs) {
 	$html .= ui_tabs_start_tab('vm_access_tabs', $entry->[0]).
-		 ($entry->[0] eq 'password' ? $password : $ssh).
+		 $content{$entry->[0]}.
 		 ui_tabs_end_tab('vm_access_tabs', $entry->[0]);
 	}
 return $html.ui_tabs_end(1);

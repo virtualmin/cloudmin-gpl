@@ -90,6 +90,146 @@ local *acl::check_password_restrictions = sub { return };
 local *acl::generate_random_id = sub { Cloudmin::Images::generate_id() };
 local *acl::encrypt_password = sub { $_[1].'fixture' };
 
+# page() opens the real nested tabs, with a separate guest password token.
+sub page
+{
+return show_vm_access($vm, 'guest-token', { vm_access_tabs => 'webmin_password' });
+}
+
+# fields(html) extracts the hidden values from the login or confirmation form.
+sub fields
+{
+my ($html) = @_;
+my ($form) = grep { /name="action"[^>]*value="webmin_login"/ } split(/<\/form>/, $html);
+die "Missing login form\n" unless $form;
+my %fields = $form =~ /<input\b(?=[^>]*type=['"]hidden['"])[^>]*name="([^"]+)"[^>]*value="([^"]*)"/g;
+return \%fields;
+}
+
+# submit(form, [changes], [method]) captures the redirect or confirmation.
+sub submit
+{
+my ($form, $changes, $method) = @_;
+local %in = (%$form, %{$changes || {}});
+local $ENV{'REQUEST_METHOD'} = $method || 'POST';
+my ($url, $html) = ('', '');
+local *main::redirect = sub { $url = $_[0] };
+open(local *STDOUT, '>', \$html) or die $!;
+do './edit_machine.cgi';
+my $error = $@;
+return $error if $error && ref($error) ne 'LoginExit';
+return $url || $html;
+}
+
+my $page = page();
+ok($page =~ /Password.*?SSH Keys.*?Webmin password/s, 'Webmin password follows SSH Keys');
+ok($page =~ /name="vm_access_tabs"[^>]*value="webmin_password"/, 'login tab is selected');
+ok($page =~ /name="webmin_user".*?name="webmin_user_password".*?Create Webmin Login/s,
+   'stopped guest offers login creation');
+my $create = fields($page);
+my %new = ( webmin_user => $name, webmin_user_password => $password );
+like(submit($create, \%new, 'GET'), qr/Use POST/, 'GET cannot change the login');
+like(submit($create, { %new, token => 'guest-token' }), qr/expired/, 'guest form cannot create a login');
+{
+	local %access = ( admin => 0, vms => $uuid, password => 1 );
+	ok(page() !~ /Webmin password/, 'a guest password grant alone does not expose the host login');
+	like(submit($create, \%new), qr/permissions/, 'the same grant cannot submit the form');
+}
+$readonly = 1;
+ok(page() !~ /Webmin password/, 'read-only administrators have no login form');
+like(submit($create, \%new), qr/read-only/, 'read-only administrator cannot submit');
+$readonly = 0;
+for my $flag (\$config{'webmin_login'}, \$plan->{'allow_webmin_login'}) {
+	$$flag = 0;
+	ok(page() !~ /Webmin password/, 'disabled feature or plan hides creation');
+	like(submit($create, \%new), qr/unavailable/, 'current permission is rechecked on save');
+	$$flag = 1;
+	}
+{
+	local $request->{'plan'} = '';
+	ok(page() !~ /Webmin password/, 'an omitted plan uses the default plan permission');
+}
+$busy = 1;
+like(submit($create, \%new), qr/VM busy/, 'pending VM changes block creation');
+$busy = 0;
+like(submit($create, { %new, webmin_user_password => 'short' }), qr/12 characters/,
+     'password validated before creating the account');
+$fail_acl = 1;
+like(submit($create, \%new), qr/Cannot save VM assignment/, 'failed assignment is reported');
+ok(!keys(%users), 'no partially created user remains');
+ok(!-e "$config_directory/$module_name/$name.acl.lock", 'a failed assignment releases its lock');
+$fail_acl = 0;
+local %WebminCore::gconfig = ( lockmode => 0, log => 1, logfullfiles => 1 );
+local %main::orig_file_data;
+acl::modify_user('history-control', {});
+ok(exists($main::orig_file_data{"$config_directory/fixture.users"}), 'file history enabled');
+delete $users{'history-control'};
+%main::orig_file_data = ();
+like(submit($create, \%new), qr/vm_edit_tabs=access&vm_access_tabs=webmin_password&login_saved=create$/,
+     'creation returns to the login tab');
+is($policies{$name}->{'login_job'}, $job, 'new login uses the original VM identity');
+is($policies{$name}->{'vms'}, $uuid, 'new login belongs to this VM only');
+is(scalar(@{feature_machines({ key => 'webmin_login' }, [ $vm ])}), 1, 'the count includes logins added after VM creation');
+like(submit($create, \%new), qr/expired/, 'a repeated create cannot become a reset');
+is(scalar(keys %users), 1, 'only one login exists');
+for my $lock ('*LK*', '!'.$users{$name}->{'pass'}) {
+	local $users{$name} = { %{$users{$name}}, pass => $lock };
+	like(submit(fields(page()), { webmin_user_password => $password }), qr/locked/,
+	     'a reset cannot unlock a disabled Webmin user');
+	ok($users{$name}->{'pass'} eq $lock, 'the Webmin lock is unchanged');
+	}
+
+# Both administrators opened their form before the first reset.
+$config{'webmin_login'} = $plan->{'allow_webmin_login'} = 0;
+my $existing = page();
+ok($existing =~ /\Q$name\E.*?Reset Password.*?Remove Webmin Login/s &&
+   $existing !~ /name="webmin_user"/, 'existing login stays manageable with a fixed username');
+ok(index($existing, $users{$name}->{'pass'}) < 0, 'the stored password hash stays on the host');
+my $first = fields($existing);
+my $second = fields(page());
+my $old = $users{$name}->{'pass'};
+like(submit($first, { webmin_user_password => 'short' }), qr/12 characters/, 'short reset rejected');
+ok($users{$name}->{'pass'} eq $old, 'invalid reset left the old password in place');
+like(submit($first, { webmin_user_password => $password }), qr/login_saved=reset$/, 'password reset');
+my $changed = $users{$name}->{'pass'};
+ok($changed ne $old, 'new password saved');
+is_deeply(\@signouts, [ $name ], 'reset signs out only the customer');
+ok(!exists($main::orig_file_data{"$config_directory/fixture.users"}),
+   'creation and reset keep the Webmin user file out of history');
+like(submit($second, { webmin_user_password => $password }), qr/expired/, 'overlapping reset rejected');
+ok($users{$name}->{'pass'} eq $changed, 'stale form preserved the newer password');
+my $remove = fields(page());
+like(submit($remove, { remove_login => 1, confirm => 1 }), qr/expired/,
+     'the reset form cannot skip the removal confirmation');
+my $prompt = submit($remove, { remove_login => 1 });
+ok($prompt =~ /\Q$name\E.*?stopped &amp; offline/ && $users{$name}, 'confirmation names the login and guest');
+my $confirm = fields($prompt);
+like(submit($confirm, { confirm => 1 }), qr/login_saved=remove$/, 'confirmed removal');
+ok(!keys(%users) && !@{feature_machines({ key => 'webmin_login' }, [ $vm ])}, 'removal clears usage');
+is_deeply([ map { $_->[0] } @log ], [ qw(create_webmin_login reset_webmin_login remove_webmin_login) ],
+	  'only completed changes are logged');
+is_deeply($log[1]->[3], { name => $vm->{'name'}, username => $name }, 'log omits credentials');
+
+$config{'webmin_login'} = $plan->{'allow_webmin_login'} = 1;
+like(submit(fields(page()), \%new), qr/login_saved=create$/, 'the user can be created again');
+like(submit($confirm, { confirm => 1 }), qr/expired/, 'an old confirmation cannot remove the replacement');
+ok($users{$name}, 'replacement still exists');
+{
+	local $users{'fixture-clone'} = { %{$users{$name}}, name => 'fixture-clone' };
+	local $policies{'fixture-clone'} = { %{$policies{$name}} };
+	remove_vm_login($uuid, $job);
+	ok($users{$name} && $users{'fixture-clone'} && page() !~ /(?:Remove|Create) Webmin Login/,
+	   'a manually cloned login leaves both accounts untouched and blocks editing');
+}
+{
+	local $users{$name}->{'modules'} = [ $module_name, 'another-module' ];
+	remove_vm_login($uuid, $job);
+	ok($users{$name} && page() !~ /Remove Webmin Login/,
+	   'an account granted other modules is left alone');
+}
+remove_vm_login($uuid, $job);
+ok(!keys(%users), 'deleting the VM also removes the login created later');
+
 # Provisioning uses the same account store as the editor.
 my $new_login = { uuid => $uuid, webmin_user => $name, webmin_user_hash => '$6$fixture' };
 {
