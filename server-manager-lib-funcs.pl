@@ -99,6 +99,20 @@ my $lockfile = translate_filename($file).'.lock';
 @main::temporary_files = grep { $_ ne $lockfile } @main::temporary_files;
 }
 
+# with_data_lock(file, nodiff, callback) runs the callback under a Webmin
+# file lock and releases it even if the callback fails.
+sub with_data_lock
+{
+my ($file, $nodiff, $code) = @_;
+local $main::error_must_die = 1;
+lock_data_file($file, 0, 0, $nodiff) || die "Cannot lock $file\n";
+my $result = eval { $code->() };
+my $error = $@;
+unlock_data_file($file);
+die $error if $error;
+return $result;
+}
+
 # start_image_imports(input) Validates a complete batch before queuing it; each
 # selection is idempotent.
 sub start_image_imports

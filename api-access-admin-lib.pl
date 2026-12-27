@@ -2,9 +2,8 @@
 use strict;
 use warnings;
 no warnings 'once';
-use Fcntl qw(O_WRONLY O_CREAT O_NOFOLLOW LOCK_EX);
-our ($module_name, $config_directory, $module_var_directory, $api_account,
-     $remote_user);
+our ($module_root_directory, $module_name, $api_account, $remote_user);
+require "$module_root_directory/cloudmin-accounts-lib.pl";
 
 # api_account_admin() checks host permissions before loading Webmin Users.
 sub api_account_admin
@@ -197,18 +196,6 @@ return eval {
 	};
 }
 
-# lock_api_accounts(callback) serializes changes to Webmin's shared user files.
-# Two writers can both find a PID file missing. Keep one file in place and
-# hold its lock from the first read through the last write or rollback.
-sub lock_api_accounts
-{
-my ($callback) = @_;
-sysopen(my $lock, "$module_var_directory/api-accounts.lock",
-	O_WRONLY | O_CREAT | O_NOFOLLOW, 0600) or die "Cannot open API account lock: $!\n";
-flock($lock, LOCK_EX) or die "Cannot lock API accounts: $!\n";
-return $callback->();
-}
-
 # save_api_account(operation, input) applies an account change under a lock.
 # Deletion also accepts a list of account IDs from the selection form.
 sub save_api_account
@@ -218,18 +205,7 @@ api_account_admin();
 die "Unknown API account operation\n"
 	unless $operation =~ /\A(?:create|modify|delete)\z/;
 local $main::error_must_die = 1;
-my $result = lock_api_accounts(sub {
-	# Fetch fresh user and ACL records after taking the lock.
-	local %main::read_file_cache;
-	local %main::read_file_missing;
-	local %main::acl_hash_cache;
-	local %main::acl_array_cache;
-	# Webmin saves descriptions and other login settings by rewriting its
-	# whole global configuration. Reload it so a stale copy cannot undo
-	# another change.
-	local %acl::gconfig;
-	read_file("$config_directory/config", \%acl::gconfig) ||
-		die "Cannot read Webmin configuration\n";
+my $result = lock_cloudmin_accounts(sub {
 	my $parent;
 	if ($api_account) {
 		# Recheck the delegating login after waiting for another save.
@@ -248,8 +224,7 @@ my $result = lock_api_accounts(sub {
 			  : ($input->{'name'} // '');
 	foreach my $name (@names) {
 		die "Invalid API account name\n"
-			unless $name =~ /\A[a-z][a-z0-9_-]{0,63}\z/ &&
-			       $name !~ /\A(?:root|admin|sysadm|webmin)\z/;
+			unless valid_cloudmin_login($name);
 		}
 	my $name = $names[0];
 	my $user = $bulk ? undef : acl::get_user($name);
@@ -379,26 +354,9 @@ my $result = lock_api_accounts(sub {
 			plans => $policy{'api_plans'}, ip_mode => $mode,
 			ips => $ips,
 			}) if $parent && !$disable_only;
-		my $hash;
-		if (!$old || defined($input->{'password'})) {
-			# Count characters even when the form supplied UTF-8 bytes.
-			my $password = $input->{'password'} // '';
-			utf8::decode($password) unless ref($password) || utf8::is_utf8($password);
-			die "Use a password of at least 24 characters without line breaks\n"
-				if ref($password) || length($password) < 24 ||
-				   $password =~ /[\0\r\n]/;
-			# Webmin checks password history and hashes the bytes used at login.
-			utf8::encode($password) if utf8::is_utf8($password);
-			my $error =
-				acl::check_password_restrictions($name, $password);
-			die "$error\n" if $error;
-			my $salt = acl::generate_random_id() ||
-				die "Cannot generate password salt\n";
-			$hash = acl::encrypt_password($password,
-				'$6$'.substr($salt, 0, 16).'$');
-			die "SHA-512 password hashing is unavailable\n"
-				unless $hash =~ /^\$6\$/;
-			}
+		my $hash = !$old || defined($input->{'password'})
+			? cloudmin_login_hash($name, $input->{'password'}, 24)
+			: undef;
 		my %previous = $old ? get_module_acl($name, $module_name, 1, 1) : ();
 		# A creator cannot re-enable an account disabled by a host
 		# administrator.
@@ -412,38 +370,25 @@ my $result = lock_api_accounts(sub {
 				   ($previous{'api_parent_can_enable'} &&
 				    ($parent || !exists $input->{'enabled'}));
 			}
-		my ($before, $created);
-		my $saved = eval {
-			if (!$old) {
-				# Identify our locked login if creation fails
-				# partway through.
-				$user = { name => $name, pass => '!'.$id,
-					  modules => [ $module_name ],
-					  nochange => 1 };
-				acl::create_user($user);
-				$created = 1;
-				# Webmin's global ACL limits the login to api.cgi
-				# and blocks RPC. Only creation writes it, so
-				# later edits keep these limits.
-				save_module_acl({
-					rpc => 0,
-					api_only => 'server-manager/api.cgi',
-					fileunix => 'nobody' }, $name, '', 1);
-				}
-			save_module_acl(\%policy, $name, $module_name, 1);
-			$before = { %$user,
-				    olds => [ @{$user->{'olds'} || []} ] }
-				if $old;
-			$user->{'pass'} = $hash if defined($hash);
-			$user->{'real'} = $desc;
-			delete @$user{qw(allow deny)};
+		if (!$old) {
+			$user = { name => $name, pass => $hash, nochange => 1, real => $desc };
 			$user->{$mode} = $ips if $mode ne 'all';
-			acl::modify_user($name, $user);
-			1;
-			};
-		if (!$saved) {
-			my $error = $@;
-			if ($old) {
+			create_cloudmin_login($user, \%policy);
+			}
+		else {
+			my $before;
+			my $saved = eval {
+				save_cloudmin_acl(\%policy, $name, $module_name);
+				$before = { %$user, olds => [ @{$user->{'olds'} || []} ] };
+				$user->{'pass'} = $hash if defined($hash);
+				$user->{'real'} = $desc;
+				delete @$user{qw(allow deny)};
+				$user->{$mode} = $ips if $mode ne 'all';
+				acl::modify_user($name, $user);
+				1;
+				};
+			if (!$saved) {
+				my $error = $@;
 				if ($before && !restore_api_login($before)) {
 					# Only a host administrator may reopen
 					# this login.
@@ -451,21 +396,10 @@ my $result = lock_api_accounts(sub {
 					delete $previous{'api_parent_can_enable'};
 					$error .= "Webmin login could not be restored.\n";
 					}
-				eval { save_module_acl(\%previous, $name,
-						       $module_name, 1) };
+				eval { save_cloudmin_acl(\%previous, $name, $module_name) };
 				$error .= "Could not restore the previous API grants.\n" if $@;
+				die $error;
 				}
-			else {
-				eval {
-					my $partial = !$created &&
-						      acl::get_user($name);
-					acl::delete_user($name) if $created ||
-						($partial &&
-						 $partial->{'pass'} eq '!'.$id);
-					};
-				$error .= "Check the new Webmin login before retrying.\n" if $@;
-				}
-			die $error;
 			}
 
 		# End the login's open sessions so none continues with old

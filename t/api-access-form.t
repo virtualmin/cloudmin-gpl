@@ -15,6 +15,7 @@ $module_root_directory = "$Bin/..";
 $config_directory = tempdir(CLEANUP => 1);
 $module_var_directory = $config_directory;
 $module_name = 'server-manager';
+mkdir("$config_directory/$module_name") or die $!;
 $remote_user = 'fixture-admin';
 require "$module_root_directory/cloudmin-lib.pl";
 require "$module_root_directory/lib/Cloudmin/CLI.pm";
@@ -132,9 +133,12 @@ like(form('edit', {}), $checked, 'the toggle reopens switched on after enabling'
 	my $hashes = 0;
 	local $user->{'pass'} = 'existing hash';
 	local *acl::get_user = sub { $_[0] eq $user->{'name'} ? $user : undef };
-	my %created;
+	my (%created, %global);
 	local *acl::create_user = sub {};
-	local *main::save_module_acl = sub { %created = %{$_[0]} if $_[2] };
+	local *main::save_module_acl = sub {
+		if ($_[2]) { %created = %{$_[0]}; }
+		else { %global = %{$_[0]}; }
+		};
 	local *acl::check_password_restrictions = sub { undef };
 	local *acl::generate_random_id = sub { 'c' x 32 };
 	local *acl::encrypt_password = sub { ++$hashes; return '$6$test' };
@@ -144,6 +148,8 @@ like(form('edit', {}), $checked, 'the toggle reopens switched on after enabling'
 	like($@, qr/allow or deny/, 'a new address list needs a restriction mode');
 	form('save', { name => 'cloudmin-test-api-help', id => '', password => $suggestion });
 	is($hashes, 1, 'the generated password is accepted on create');
+	is_deeply(\%global, { rpc => 0, fileunix => 'nobody', api_only => 'server-manager/api.cgi' },
+		  'API accounts keep their API-only permissions');
 	is($created{'api_all_vms'}, 1, 'omitting VMs on create assigns all VMs');
 	is($created{'api_actions'}, '', 'assigning all VMs grants no actions by itself');
 	form('save', { name => 'cloudmin-test-api-help', id => '',
