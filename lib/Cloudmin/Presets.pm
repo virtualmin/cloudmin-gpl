@@ -3,6 +3,7 @@ package Cloudmin::Presets;
 # Saved creation defaults. These records do not own or modify existing VMs.
 use strict;
 use warnings;
+use Digest::SHA qw(sha256_hex);
 use WebminCore qw(read_file_contents write_file_contents convert_to_json convert_from_json);
 use File::Basename qw(dirname);
 require(dirname(__FILE__).'/VMs.pm');
@@ -72,7 +73,9 @@ foreach my $entry (@{$data->{'entries'}}) {
 					 ($entry->{'id'} || '') !~ /\A[a-f0-9]{32}\z/ ||
 					 $ids{$entry->{'id'}}++);
 	# Saved script sources remain readable when their Pro package is absent.
-	$self->validate($kind, $entry, 1);
+	my $clean = $self->validate($kind, $entry, 1);
+	# Plans saved before login support allow new logins when the host does.
+	$entry->{'allow_webmin_login'} = $clean->{'allow_webmin_login'} if $kind eq 'plan';
 	# Missing built-in settings retain their shipped values.
 	$entry->{'settings'} =
 		{ %{$bundled{$entry->{'id'}}->{'settings'}},
@@ -102,7 +105,7 @@ return '0' x 31 . '1';
 sub builtin_presets
 {
 my ($kind, $cpus) = @_;
-# Plans define allocations; templates define source and guest setup defaults.
+# Plans set resources and permissions. Templates supply guest setup defaults.
 return ({ id => default_id(), name => 'Default Plan',
 	  description => 'Default resources for new virtual machines',
 	  created => 0, updated => 0,
@@ -306,6 +309,11 @@ foreach my $field (keys %$settings) {
 	$values{$field} = $value;
 	}
 if ($kind eq 'plan') {
+	# Keep the permission separate from resource defaults that callers
+	# can override.
+	my $login = $record->{'allow_webmin_login'} // 1;
+	die "Invalid Webmin login permission\n" if ref($login) || $login !~ /\A[01]\z/;
+	$clean{'allow_webmin_login'} = 0 + $login;
 	# Plans use whole MiB and GiB, independently of the
 	# current host's capacity.
 	foreach my $field (fields($kind)) {
@@ -382,6 +390,17 @@ $clean{'settings'} = \%values;
 return \%clean;
 }
 
+# plan_revision(plan) hashes editable fields only. Treat a number and its
+# string form as the same value when comparing form data with saved JSON.
+sub plan_revision
+{
+my ($plan) = @_;
+my @values = (@$plan{qw(name description allow_webmin_login)},
+	      @{$plan->{'settings'}}{fields('plan')});
+my @fields = map { defined($_) ? "$_" : '' } @values;
+return sha256_hex(convert_to_json(\@fields, 0, 1, 1));
+}
+
 # change(self, kind, action, callback) locks configuration edits and logs them.
 # callback(data) edits one complete file and returns the changed record or IDs.
 sub change
@@ -422,8 +441,7 @@ $self->{'log'}->($action, $kind, ref($result) eq 'HASH'
 return $result;
 }
 
-# save(self, kind, record) creates a record or saves the
-# latest submitted values.
+# save(self, kind, record) validates and saves a preset under the write lock.
 sub save
 {
 my ($self, $kind, $record) = @_;
@@ -445,6 +463,12 @@ return $self->change($kind, $record->{'id'} ? 'modify' : 'create', sub {
 				       $old->{'settings'}->{$_} // '') }
 			       Cloudmin::Software::script_fields();
 	my $clean = $self->validate($kind, $record, $preserve_scripts);
+	if ($kind eq 'plan' && $old && defined($record->{'plan_revision'})) {
+		# Accept an identical retry, but never overwrite a newer edit.
+		my $current = plan_revision($old);
+		die "The plan changed. Reload before saving again.\n"
+			if $record->{'plan_revision'} ne $current && plan_revision($clean) ne $current;
+		}
 	if ($kind eq 'template') {
 		# Stale submissions cannot create or edit an installer template.
 		my ($base) =
@@ -574,19 +598,25 @@ return $self->change($kind, $action, sub {
 	});
 }
 
-# resolve(self, input, [mode]) fills missing values from selected presets.
+# resolve(self, input, [mode], [new_login]) fills missing values from selected
+# presets. Set new_login to check the plan's permission for a customer login.
 # Explicit values override defaults, but cannot disable a template's hostname
 # requirement. mode defaults to creation; 'clone' omits installation defaults.
 sub resolve
 {
-my ($self, $input, $mode) = @_;
+my ($self, $input, $mode, $new_login) = @_;
 my %values;
 foreach my $kind (qw(template plan)) {
-	# API requests may supply settings without selecting either preset.
-	next if (!defined($input->{$kind}) || $input->{$kind} eq '');
-	# Validate the selection, but allow inheritance from a disabled base
-	# when this template explicitly opts out of its installer.
-	my $record = $self->get($kind, $input->{$kind});
+	my $id = $input->{$kind} // '';
+	my $check_login = $kind eq 'plan' && $new_login;
+	next if $id eq '' && !$check_login;
+	# Without an explicit plan, apply only the default plan's permission.
+	my $record = $self->get($kind, $id eq '' ? $self->list($kind)->{'default'} : $id);
+	die "The selected plan does not allow a Webmin login\n"
+		if $check_login && !$record->{'allow_webmin_login'};
+	next if $id eq '';
+	# The record's settings override the base's. A template can disable
+	# software installation and still inherit the other defaults.
 	my %settings =
 		( %{$self->base_settings($kind)}, %{$record->{'settings'}} );
 	# Clones keep hardware, access and hostname rules, but

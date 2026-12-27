@@ -1,7 +1,16 @@
 <header>Resource Plans</header>
 
-<p>Plans supply CPU, memory and system disk defaults for new machines. They are
-not quotas, and changing a plan does not resize existing machines.</p>
+<p>Plans set the initial CPU count, memory and system disk size. Administrators
+can override these values when creating a virtual machine. Changing a plan
+does not resize existing machines.</p>
+
+<p>The host and the plan must both allow new customer Webmin logins. This
+permission applies when creating a machine and when adding a login later,
+including through the CLI or API. Disabling it leaves existing logins in place.</p>
+
+<p>New plans inherit the default plan's login permission. Plans saved before
+this permission was introduced allow new logins. Disabling logins on the host
+preserves each plan's setting.</p>
 
 <p>The supplied default uses 2 CPUs, 2 GiB of RAM and a 20 GiB disk, reduced to
 1 CPU on a one-CPU host. You can edit it or select another default.</p>

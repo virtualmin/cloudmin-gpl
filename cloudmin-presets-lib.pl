@@ -91,6 +91,12 @@ $base ||= { settings => { } };
 my %settings = %{$base->{'settings'} || { }};
 my %record = %$base;
 if ($kind eq 'plan') {
+	$record{'plan_revision'} = $input->{'plan_revision'};
+	# Only a form that offered the permission can clear it. Browsers omit
+	# both disabled and unchecked checkboxes.
+	if ($config{'webmin_login'} && $input->{'login_present'}) {
+		$record{'allow_webmin_login'} = $input->{'allow_webmin_login'} // 0;
+		}
 	# Convert displayed units; round larger memory units to stored whole MiB
 	# while retaining the existing disk-size precision.
 	%settings =
@@ -433,7 +439,21 @@ elsif ($section->[0] eq 'boot') {
 						    $disabled, $base));
 		}
 	}
-$page .= $kind eq 'plan' ? ui_hidden_table_end('main') : ui_table_end();
+if ($kind eq 'plan') {
+	my $allowed = $record->{'allow_webmin_login'} // 1;
+	$page .= ui_hidden_table_end('main');
+	$page .= ui_hidden_table_start($text{'presets_plan_features'}, 'width=100%', 2,
+				       'features', 0);
+	$page .= ui_table_row(undef, ui_checkbox('allow_webmin_login', 1,
+		$text{'features_webmin_login'}, $allowed, undef,
+		$disabled || !$config{'webmin_login'}), 2);
+	$page .= ui_hidden_table_end('features');
+	$page .= ui_hidden('login_present', 1) if $config{'webmin_login'};
+	$page .= ui_hidden('plan_revision', Cloudmin::Presets::plan_revision($record)) if $record->{'id'};
+	}
+else {
+	$page .= ui_table_end();
+	}
 # Templates can save and open the next section; saved records also offer Copy.
 my @buttons = ([ 'save', $text{$record->{'id'}
 	? 'presets_save'
@@ -606,10 +626,13 @@ my $ok = eval {
 				text('presets_copy_name', $record->{'name'});
 			}
 		elsif ($in{'new'} && $kind eq 'plan') {
-			# Start new plans with the default plan's resources.
-			$record->{'settings'} =
-				$store->get('plan',
-					    $store->list('plan')->{'default'})->{'settings'};
+			# New plans start with the default plan's resources,
+			# plugin values and login permission. The permission
+			# is copied even while the host disables new logins.
+			my $default = $store->get('plan', $store->list('plan')->{'default'});
+			$record->{'cloneof'} = $default->{'id'};
+			$record->{'settings'} = $default->{'settings'};
+			$record->{'allow_webmin_login'} = $default->{'allow_webmin_login'};
 			}
 		my $section = $in{'new'}
 			? template_section('basic')

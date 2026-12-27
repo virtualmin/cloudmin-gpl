@@ -273,6 +273,68 @@ my $form = show_preset_form('plan', $edit, { }, 'token');
 like($form, qr/name="memory_mib_units"/, 'memory uses a bytebox');
 like($form, qr/name="disk_gib_units"/, 'disk uses a bytebox');
 like($form, qr/name="clone"/, 'copy joins the standard form actions');
+like($form, qr/Allowed virtual server features/, 'permissions have their own plan section');
+like($form, qr/name="allow_webmin_login"[^>]*disabled/, 'host policy disables the login permission');
+{
+	local $config{'webmin_login'} = 1;
+	my $editor = show_preset_form('plan', $edit, {}, 'token');
+	like($editor, qr/name="allow_webmin_login"[^>]*checked/, 'existing plans allow an enabled feature');
+	my %hidden = $editor =~ /name="(login_present|plan_revision)"[^>]*value="([^"]+)"/g;
+	ok($hidden{'plan_revision'} && $hidden{'login_present'}, 'form tracks plan edits');
+	my %fields = ( id => $id, name => $edit->{'name'}, description => $edit->{'description'},
+		       %{$edit->{'settings'}}, %hidden );
+	my $before = read_file_contents("$dir/plans.json");
+	eval { $store->save('plan', preset_form_record('plan',
+		{ %fields, cpus => 3, allow_webmin_login => 'invalid' }, $edit)) };
+	like($@, qr/Invalid Webmin login permission/, 'invalid permission is identified');
+	is(read_file_contents("$dir/plans.json"), $before, 'a failed permission change preserves resources');
+	$store->save('plan', preset_form_record('plan', { %fields, cpus => 3, allow_webmin_login => 1 }, $edit));
+	eval { $store->save('plan', preset_form_record('plan', \%fields, $store->get('plan', $id))) };
+	like($@, qr/plan changed/, 'a stale permission edit reports the concurrent resource change');
+	is($store->get('plan', $id)->{'settings'}->{'cpus'}, 3, 'the newer resources survive');
+	$store->save('plan', $edit);
+	my $unchecked = preset_form_record('plan', \%fields, $edit);
+	$store->save('plan', $unchecked);
+	$store->save('plan', $unchecked);
+	my $updated = $store->get('plan', $id);
+	is($updated->{'allow_webmin_login'}, 0, 'unchecked permission survives repeated saves');
+	unlike(show_preset_form('plan', $updated, {}, 'token'),
+	       qr/name="allow_webmin_login"[^>]*checked/, 'saved plan reopens with login unchecked');
+	eval { $store->save('plan', preset_form_record('plan',
+		{ %fields, cpus => 3, allow_webmin_login => 1 }, $edit)) };
+	like($@, qr/plan changed/, 'a concurrent edit cannot silently restore the grant');
+	is_deeply($store->get('plan', $id), $updated, 'conflict leaves all fields intact');
+	{
+		local $config{'webmin_login'} = 0;
+		$store->save('plan', preset_form_record('plan', \%fields, $updated));
+		is($store->get('plan', $id)->{'allow_webmin_login'}, 0,
+		   'an omitted disabled control keeps the stored permission');
+
+		# A new plan also omits the disabled field. Follow its form
+		# through save.
+		no warnings qw(redefine once);
+		local *main::get_presets = sub { $store };
+		local *main::get_image_jobs = sub { bless {}, 'PlanJobs' };
+		local *PlanJobs::form_token = sub { 'fixture' };
+		local *PlanJobs::check_token = sub { die unless $_[2] eq 'fixture' };
+		local *main::ReadParse = local *main::error_setup = local *main::redirect =
+			local *main::ui_print_header = local *main::ui_print_footer = sub {};
+		local *main::is_readonly_mode = sub { 0 };
+		local %main::in = ( new => 1 );
+		my $html = '';
+		{
+			open(local *STDOUT, '>', \$html) or die $!;
+			preset_page('plan', 'edit');
+			}
+		my %hidden = $html =~ /type=['"]hidden['"][^>]*name="([^"]+)"[^>]*value="([^"]*)"/g;
+		local $ENV{'REQUEST_METHOD'} = 'POST';
+		%main::in = (%hidden, %{$edit->{'settings'}}, name => 'New restricted plan');
+		preset_page('plan', 'save');
+		my ($new) = grep { $_->{'name'} eq 'New restricted plan' } @{$store->list('plan')->{'entries'}};
+		is($new->{'allow_webmin_login'}, 0, 'a new plan inherits the restriction on new logins');
+		$store->update('plan', 'delete', [ $new->{'id'} ]);
+		}
+	}
 my $parsed = preset_form_record('plan', { name => 'Fraction', cpus => 2,
 					  memory_mib => 1.5,
 					  memory_mib_units => 1024**3,
