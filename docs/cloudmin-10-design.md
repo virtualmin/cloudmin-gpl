@@ -211,9 +211,7 @@ Administrators can reset a customer's Webmin password or remove the login even w
 
 Presets use Webmin configuration files, host access controls, form tokens, locking and audit logging. Reading presets does not create configuration files.
 
-Both pages appear under System Settings. The template editor uses a section
-selector with Previous, Next and Save and Next controls. Resource plans use a
-collapsible Basic plan details section. Both use Webmin's standard form widgets.
+Cloudmin discovers Webmin modules that provide `cloudmin_feature.pl`. The [plugin API](plugins.md) covers settings, VM actions, dashboard sections, resource plans, provisioning checks and VM events. Disabling a plugin preserves plan values and machine assignments. Usage queries still count existing machines, including stopped guests.
 
 Cloudmin includes Default Template and four Virtualmin templates: GPL and Pro, each with Apache or Nginx. The Virtualmin templates use full installation by default; minimal installation remains available. Default Plan supplies 2 CPUs, 2 GiB of memory and a 20 GiB disk. On a one-CPU host, the unedited Default Plan uses 1 CPU.
 

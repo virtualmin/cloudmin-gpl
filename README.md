@@ -65,6 +65,7 @@ Cloudmin Connect is planned as a separate product for managing multiple Cloudmin
 
 - [User documentation](https://www.cloudmin.com/docs/) and [command-line reference](https://www.cloudmin.com/docs/development/command-line/).
 - [Virtual machine API](docs/machine_creation_api.md).
+- [Plugin guide](docs/plugins.md), [hook reference](cloudmin_feature_api.pl) and [example Webmin module](examples/cpu-policy).
 - [Worker isolation](docs/workers.md).
 - [Backups and restore](docs/backups.md).
 - [Image capture](docs/machine_images.md).
