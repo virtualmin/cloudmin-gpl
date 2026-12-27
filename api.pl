@@ -3,7 +3,7 @@
 # Local CLI for the v1 Cloudmin API. Actions with input read JSON from stdin.
 use strict;
 use warnings;
-use FindBin qw($Bin);
+use FindBin ();
 
 BEGIN
 {

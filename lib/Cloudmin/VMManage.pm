@@ -4,7 +4,7 @@ package Cloudmin::VMManage;
 use strict;
 use warnings;
 use Digest::SHA qw(sha256_hex);
-use File::Basename qw(dirname basename);
+use File::Basename qw(dirname);
 use Cwd qw(abs_path);
 use WebminCore qw(convert_to_json);
 require(dirname(__FILE__).'/Libvirt.pm');
