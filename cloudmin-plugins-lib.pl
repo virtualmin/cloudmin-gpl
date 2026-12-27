@@ -67,7 +67,7 @@ foreach my $info (get_all_module_infos()) {
 	# List only supported hooks, never arbitrary Perl functions.
 	my @hooks = grep { plugin_has_hook($dir, $_) }
 		qw(settings_links server_actions theme_sections feature_vms
-		   show_plan_inputs parse_plan_inputs validate_new_server);
+		   show_plan_inputs parse_plan_inputs list_plan_fields save_plan_fields validate_new_server);
 	# If an update removed the last usable hook, keep the plugin removable.
 	next unless @hooks || grep { $_ eq $dir } split(' ', $config{'feature_plugins'} // '');
 	my $root = module_root_directory($dir);
@@ -189,6 +189,49 @@ foreach my $dir (enabled_plugins('parse_plan_inputs')) {
 	my %fields = %$input;
 	delete @fields{qw(token plan_revision)};
 	foreign_call($dir, 'parse_plan_inputs', $values, !$input->{'id'}, \%fields);
+	$plan->{'plugins'}->{$dir} = $values;
+	}
+}
+
+# plugin_plan_fields(plan) qualifies field IDs so modules can use the same
+# short name. Only the fields the plugin publishes are editable over the API.
+sub plugin_plan_fields
+{
+my ($plan) = @_;
+my @fields;
+local $main::error_must_die = 1;
+foreach my $dir (enabled_plugins('list_plan_fields', $api_account)) {
+	my $values = plugin_plan_values($plan, $dir);
+	foreach my $field (foreign_call($dir, 'list_plan_fields', $values)) {
+		next unless ref($field) eq 'HASH' && ($field->{'id'} // '') =~ /\A[\w.-]+\z/;
+		push(@fields, { module => $dir,
+			map { $_ => $field->{$_} } qw(id desc value vdesc) });
+		}
+	}
+return @fields;
+}
+
+# save_plugin_plan_fields(plan, assignments) applies only supplied fields,
+# using the same list of field records as Cloudmin 9.
+sub save_plugin_plan_fields
+{
+my ($plan, $assignments) = @_;
+my %fields = map { ("$_->{module}:$_->{id}", $_) } plugin_plan_fields($plan);
+my %updates;
+foreach my $item (@$assignments) {
+	my ($name, $value) = split(/=/, $item, 2);
+	my $field = delete $fields{$name};
+	die "Unknown, repeated or invalid plugin field\n" unless $field && defined $value;
+	my $dir = delete $field->{'module'};
+	die "Plugin field is read-only\n" unless foreign_defined($dir, 'save_plan_fields');
+	$field->{'value'} = $value;
+	push(@{$updates{$dir}}, $field);
+	}
+local $main::error_must_die = 1;
+foreach my $dir (sort keys %updates) {
+	my $values = plugin_plan_values($plan, $dir);
+	my $error = foreign_call($dir, 'save_plan_fields', $values, $updates{$dir});
+	die "$dir: $error\n" if $error;
 	$plan->{'plugins'}->{$dir} = $values;
 	}
 }

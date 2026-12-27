@@ -59,6 +59,46 @@ Deletes the login. Its virtual machines stay on the host.
 
     cloudmin delete-api-account --name monitor --id ACCOUNT_ID --yes
 
+=head2 list-features
+
+Each entry includes the ID, name, source, version, enabled status, default and machine count. Counts include stopped machines and existing assignments to disabled features and plugins. A dash in the machine count means Cloudmin could not determine usage.
+
+If a plugin fails to load, the table shows C<Failed to load> followed by the module name. You can still disable it with C<modify-feature>. The C<--name-only> and C<--json> formats keep the module name unchanged.
+
+    cloudmin list-features --id-only
+
+=head2 modify-feature
+
+Pass an ID from C<list-features> to C<--feature>. Use C<--enabled yes> or C<--enabled no> to enable or disable the feature or plugin on this host.
+
+Only C<webmin_login> accepts C<--default>. You can set it alone or with C<--enabled>. With C<--default yes>, Cloudmin preselects login creation in the browser when the plan allows it. Disabling the feature clears this default and keeps existing logins.
+
+    cloudmin modify-feature --feature webmin_login --enabled yes \
+        --default yes
+    cloudmin modify-feature --feature plugin:example --enabled no
+
+=head2 list-feature-systems
+
+Use an ID from C<list-features>. Results include stopped machines and remain available when the feature or plugin is disabled.
+
+    cloudmin list-feature-systems --feature webmin_login --name-only
+
+=head2 get-plan-features
+
+Pass the plan ID or name to C<--plan>. The result shows whether the plan allows new Webmin logins and lists the fields published by enabled plugins. Each field includes its module, field ID, current value and expected format.
+
+    cloudmin get-plan-features --plan "Default Plan"
+
+=head2 modify-plan-features
+
+Use C<--plugin-field MODULE:FIELD=VALUE> with the module and field ID from C<get-plan-features>. Repeat the option to change several fields. You can combine it with C<--webmin-login>. If any field is invalid, the whole plan stays unchanged.
+
+The host and the plan must both allow new Webmin logins. Enable logins on the host before changing this permission. C<--webmin-login no> blocks new logins during and after machine creation. Existing logins stay unchanged.
+
+    cloudmin modify-plan-features --plan "Default Plan" \
+        --plugin-field cpu-policy:max=4
+    cloudmin modify-plan-features --plan "Default Plan" --webmin-login no
+
 =head2 list-systems
 
 With no filters, lists the virtual machines visible to the caller, ordered by name. The default table shows each machine's name, power state, CPU count, memory allocation and known IP addresses.

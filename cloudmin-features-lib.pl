@@ -151,4 +151,47 @@ with_data_lock($path, 0, sub {
 	});
 }
 
+# call_feature_api(action, input) reads or updates host features, and a
+# plan's login permission and plugin fields.
+sub call_feature_api
+{
+my ($action, $input) = @_;
+require_access('host');
+if ($action eq 'plan_features' || $action eq 'modify_plan_features') {
+	my $store = get_presets();
+	my $plan = $store->get('plan', $input->{'plan'});
+	if ($action eq 'modify_plan_features') {
+		require_access('manage');
+		get_image_jobs()->check_token(api_job_owner(), $input->{'token'});
+		my $fields = $input->{'plugin_field'} || [];
+		die "Specify a Webmin login permission or plugin field\n"
+			unless exists($input->{'allow_webmin_login'}) || @$fields;
+		if (exists $input->{'allow_webmin_login'}) {
+			die "Webmin login creation is disabled\n" unless $config{'webmin_login'};
+			$plan->{'allow_webmin_login'} = $input->{'allow_webmin_login'};
+			}
+		save_plugin_plan_fields($plan, $fields) if @$fields;
+		$plan = $store->save('plan', { %$plan, plan_revision => $input->{'revision'} });
+		}
+	return { id => $plan->{'id'}, name => $plan->{'name'},
+		 plugin_fields => [ plugin_plan_fields($plan) ],
+		 webmin_login => $plan->{'allow_webmin_login'} ? 1 : 0,
+		 revision => Cloudmin::Presets::plan_revision($plan) };
+	}
+die "$text{'acl_denied'}\n" if $config{'noprefs'} || (!$api_account && $access{'noconfig'});
+if ($action eq 'features') {
+	return { features => [ feature_inventory() ], revision => feature_revision(\%config) };
+	}
+my $key = $input->{'feature'} // '';
+if ($action eq 'feature_machines') {
+	my ($feature) = grep { $_->{'key'} eq $key } vm_features();
+	die "Unknown feature or plugin\n" unless $feature;
+	my $used = feature_machines($feature, get_libvirt()->list_domains(1));
+	return [ map { +{ id => $_->{'uuid'}, name => $_->{'name'}, state => $_->{'state'} } } @$used ];
+	}
+get_image_jobs()->check_token(api_job_owner(), $input->{'token'});
+my $saved = save_features($input, $key);
+webmin_log('save', 'features', undef, {});
+return { id => $key, revision => feature_revision($saved) };
+}
 1;

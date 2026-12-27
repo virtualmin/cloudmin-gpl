@@ -166,6 +166,32 @@ foreach my $verb (qw(create modify delete)) {
 	       group => 'API access', options => \%opts,
 	       confirm => $verb eq 'delete');
 	}
+my $feature = option('s', required => 1, help => 'Feature or plugin ID from list-features');
+my $plan = option('s', required => 1, resolve => 'plan', help => 'Plan ID or name');
+my %toggle = ( boolean => 1, values => [ qw(yes no) ] );
+$add->('list-features', 'features', 'Shows how many machines use each feature or plugin.',
+       group => 'Features and plugins', subset => 'features',
+       list => { key => 'name', columns => [ qw(id name source version enabled default machines) ] });
+$add->('modify-feature', 'modify_feature', 'Changes a feature or plugin on this host.',
+       group => 'Features and plugins', prepare => 'features', prepare_fields => [],
+       options => {
+	       feature => $feature,
+	       enabled => option('s', %toggle, help => 'Enable this feature or plugin'),
+	       default => option('s', %toggle, help => 'Preselect Webmin login when creating a machine in the browser'),
+	       });
+$add->('list-feature-systems', 'feature_machines', 'Lists machines using a feature or plugin.',
+       group => 'Features and plugins', options => { feature => $feature },
+       list => { key => 'name', columns => [ qw(id name state) ] });
+$add->('get-plan-features', 'plan_features', 'Shows the Webmin login permission and plugin fields for a plan.',
+       group => 'Features and plugins', options => { plan => $plan });
+$add->('modify-plan-features', 'modify_plan_features', 'Changes the Webmin login permission or plugin fields for a plan.',
+       group => 'Features and plugins', prepare => 'plan_features', prepare_fields => [ 'plan' ],
+       options => { plan => $plan,
+	       'plugin-field' => option('s@', metavar => 'module:field=value',
+		       help => 'Set a plugin field. Repeat for more fields'),
+	       'webmin-login' => option('s', %toggle,
+	       field => 'allow_webmin_login', help => 'Allow new customer Webmin logins') });
+
 my %login = (
 	'webmin-user' => option('s', help => 'New customer Webmin username on this host'),
 	'webmin-password-file' => option('file', field => 'webmin_user_password', secret => 1,
@@ -973,7 +999,8 @@ return bless { out => \*STDOUT, err => \*STDERR, in => \*STDIN,
 # read_actions() identifies requests that do not need a form token.
 sub read_actions
 {
-return qw(api_accounts notifications notification_config options machines
+return qw(api_accounts features feature_machines plan_features
+	notifications notification_config options machines
 	statistics statistics_export settings status list snapshots
 	clone_options image_options backups bridges bridge_status storage
 	license ssh_keys guest_ssh_keys);
@@ -1103,6 +1130,11 @@ usage_error('--yes is only used with --cleanup')
 # Both key sources map to one API field and must not overwrite each other.
 usage_error('Use --ssh-key or --ssh-keys-file, not both')
 	if (exists($values{'ssh-key'}) && exists($values{'ssh-keys-file'}));
+usage_error('Specify --enabled, --default or both')
+	if $command->{name} eq 'modify-feature' && !exists($values{enabled}) && !exists($values{default});
+usage_error('Specify --webmin-login or --plugin-field')
+	if $command->{name} eq 'modify-plan-features' && !exists($values{'webmin-login'}) &&
+	   !exists($values{'plugin-field'});
 # Apply defaults only to omitted options, preserving explicit --no- switches.
 foreach my $name (keys %$options) {
 	$values{$name} = $options->{$name}->{default}
@@ -1690,7 +1722,7 @@ return $value
 	? 'Yes'
 	: 'No'
 	if (
-		$key =~ /\A(?:autostart|active|persistent|readonly|bootmenu|start|cancel|cleanup_pending|addnew)\z/ &&
+		$key =~ /\A(?:autostart|active|persistent|readonly|bootmenu|start|cancel|cleanup_pending|addnew|enabled|default|webmin_login)\z/ &&
 		$value =~ /\A[01]\z/);
 # API resource fields encode their unit in the key, unlike byte measurements.
 return human_size($value * 1024**2) if ($key =~ /_mib\z/);
@@ -1779,7 +1811,7 @@ sub table
 my ($command, $rows) = @_;
 my @keys = @{$command->{list}->{columns}};
 my @rows = ([ map { label($_) } @keys ]);
-# Summarize volume owners and scalar arrays without changing the records.
+# Format display values without changing the records.
 foreach my $row (@$rows) {
 	push(@rows, [ map { my $key = $_; my $v =
 		$key eq 'used_by'
@@ -1788,6 +1820,7 @@ foreach my $row (@$rows) {
 			       @{$row->{usage}->{owners} || [ ]}) ||
 		$row->{usage}->{reason} || '-'
 			: $row->{$key};
+		$v = "Failed to load $v" if $key eq 'name' && $command->{action} eq 'features' && $row->{unavailable};
 		ref($v) eq 'ARRAY'
 			? join(' ',
 			       map { scalar_text($key,

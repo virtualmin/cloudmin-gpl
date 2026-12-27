@@ -22,7 +22,7 @@ my $action = shift(@ARGV) || 'options';
 my $input = { };
 my $ok = eval {
 	# Only actions with request fields read stdin.
-	if ($action !~ /\A(?:api_accounts|options|list|backups|bridges|storage|license)\z/) {
+	if ($action !~ /\A(?:api_accounts|features|options|list|backups|bridges|storage|license)\z/) {
 		# Machine and saved-key inventories accept optional selectors.
 		# Other actions require JSON, even bridge_status
 		# with no transaction ID.

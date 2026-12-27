@@ -42,6 +42,11 @@ Actions:
 
 | Action | Input | Result |
 | --- | --- | --- |
+| `features` | None | Host `revision` and a `features` list with IDs, names, versions, sources, enabled states, defaults and machine counts. Plugins include `hooks` and, on load failure, `unavailable`. |
+| `feature_machines` | `feature` ID | IDs, names and states of matching machines, including stopped machines |
+| `modify_feature` | `token`, `revision`, `feature` ID and at least one of `enabled` or `default` | Feature ID and updated `revision` |
+| `plan_features` | `plan` ID | Plan ID, name, `webmin_login` permission, `plugin_fields` and `revision` |
+| `modify_plan_features` | `token`, `revision`, `plan` ID and at least one of `webmin-login` or `plugin-field` | Updated plan features and `revision` |
 | `license` | None | Public host license status; never the key |
 | `check_license` | `token` | Rechecked license status, including any restriction |
 | `change_license` | `token`, `serial`, `key` | Validates and saves a replacement license |
@@ -804,6 +809,20 @@ SSH key (`guest_ssh_keys`), or editing or deleting a saved key (`ssh_keys`).
 Selecting a saved public key by ID for a guest or clone requires `ssh_keys`. Pasting
 public key text needs only `add_guest_ssh_key`. To look up the ID for editing
 or deleting an API account, grant `api_accounts`.
+
+Reading or changing host features and plan permissions requires access to all machines and a separate grant for each action. Call `features` before `modify_feature` or `plan_features` before `modify_plan_features`. Send the returned `revision` with the change.
+
+Use `webmin_login` for the built-in feature and `plugin:MODULE` for a plugin, replacing `MODULE` with the Webmin module ID. The `machines` count includes existing assignments even when the feature or plugin is disabled. A count of `null` means usage is unavailable.
+
+Each plugin lists its usable feature callbacks in `hooks`. Cloudmin lists `show_plan_inputs` and `parse_plan_inputs` only as a pair. A plugin with `list_plan_fields` alone publishes read-only fields. Cloudmin ignores `save_plan_fields` without `list_plan_fields`.
+
+If Cloudmin cannot load the plugin or read its description, it returns `"unavailable": 1`, uses the module ID as `name` and sets `hooks` to `[]` and `machines` to `null`. Otherwise it omits `unavailable`, even if the machine count alone failed. The `enabled` flag still reflects the saved setting. You can disable a failed plugin with `modify_feature` and enable it again once it loads.
+
+Only `webmin_login` accepts `default`. Disabling it on the host clears the browser default and preserves existing logins and plan permissions. Enable it on the host before changing a plan's permission. For `modify_plan_features`, send `webmin-login` in the request and read `webmin_login` in the response.
+
+Enabled [plugins](plugins.md) can publish `plugin_fields` through `plan_features`. Each field has a `module`, `id`, `desc`, `value` and `vdesc`. To change one or more fields, send `"plugin-field": ["cpu-policy:max=4"]` with the plan ID, revision and token to `modify_plan_features`. The CLI accepts a repeated `--plugin-field MODULE:FIELD=VALUE` option. You can change the login permission and plugin fields together. An invalid field cancels the whole update.
+
+Local feature records include `open_url` and `configure_url` when the Webmin user can open or configure a plugin. Dedicated API accounts have no interactive module access.
 
 For `create_api_account` and `modify_api_account`, use `ip-mode` with `ips` for address rules. Use `default-template` and `default-plan` for the creation defaults. The response fields are `ip_mode`, `template` and `plan`.
 

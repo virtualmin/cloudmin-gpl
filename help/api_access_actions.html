@@ -28,6 +28,11 @@ creation. The customer can view only that machine, use its normal power
 controls and open its consoles. The API account's IP restrictions do not
 apply to the customer.</p>
 
+<p>The host and plan must both allow new logins, whether the machine is new
+or already exists. Disabling new logins preserves existing accounts. To change
+host features or plan permissions, the API account needs access to all
+machines and permission to read and change the relevant settings.</p>
+
 <p>The account can delete only virtual machines it created. Deleting a virtual
 machine keeps its disks. With the extra disk deletion permission, the account
 can also remove disks that were created with the virtual machine.</p>

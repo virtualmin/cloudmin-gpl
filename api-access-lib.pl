@@ -26,6 +26,8 @@ foreach my $group (
 	[ 'provisioning', 'account', 'create', [ 'webmin_login', 'create' ],
 	  'delete', [ 'delete_disks', 'delete' ] ],
 	[ 'provisioning', 'host', qw(clone capture_image) ],
+	[ 'features', 'host', qw(features feature_machines modify_feature
+				 plan_features modify_plan_features) ],
 	[ 'jobs', 'account', qw(list status cancel cancel_cleanup recover
 				discard) ],
 	[ 'inventory', 'host', qw(capabilities images networks pools

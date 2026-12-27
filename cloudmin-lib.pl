@@ -235,6 +235,9 @@ elsif ($action eq 'options' && !can_access('host')) {
 elsif (!$api_account) {
 	require_access('host');
 	}
+if ($action =~ /\A(?:features|feature_machines|modify_feature|plan_features|modify_plan_features)\z/) {
+	return call_feature_api($action, $input);
+	}
 # The account handler checks which logins a delegate may change.
 if ($action =~ /\A(?:api_accounts|create_api_account|modify_api_account|delete_api_account)\z/) {
 	my ($operation) = split(/_/, $action);

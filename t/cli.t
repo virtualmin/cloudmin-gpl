@@ -121,6 +121,11 @@ my $cli =
 				: [ { %$machine,
 					state => $state } ] if ($action eq 'machines');
 			return [] if $action eq 'api_accounts';
+			return { features => [ { id => 'webmin_login', name => 'Webmin login',
+				enabled => 1, default => 0, machines => 1 } ], revision => 'features-rev' }
+				if $action eq 'features';
+			return [ $machine ] if $action eq 'feature_machines';
+			return { revision => 'plan-rev', webmin_login => 1 } if $action eq 'plan_features';
 			# Hardware, clone and capture preflights share
 			# the fixture revision.
 			return $settings
@@ -505,6 +510,16 @@ my %cases = (
 	'download-ssh-key' =>
 		[ 'download_ssh_key', [ '--key', $job ], { key => $job } ],
 	'list-api-accounts' => [ 'api_accounts', [], {} ],
+	'list-features' => [ 'features', [], {} ],
+	'list-feature-systems' => [ 'feature_machines', [ '--feature', 'plugin:sample' ],
+		{ feature => 'plugin:sample' } ],
+	'modify-feature' => [ 'modify_feature', [ qw(--feature webmin_login --enabled yes --default no) ],
+		{ feature => 'webmin_login', enabled => 1, default => 0, revision => 'features-rev' } ],
+	'get-plan-features' => [ 'plan_features', [ '--plan', 'Default plan' ], { plan => 'plan-id' } ],
+	'modify-plan-features' => [ 'modify_plan_features',
+		[ qw(--plan plan-id --webmin-login no --plugin-field sample:max=4 --plugin-field sample:min=1) ],
+		{ plan => 'plan-id', allow_webmin_login => 0, revision => 'plan-rev',
+		  plugin_field => [ 'sample:max=4', 'sample:min=1' ] } ],
 	'create-api-account' => [ 'create_api_account',
 		[ '--name', 'monitor', '--password-file', "$tmp/password",
 		  '--templates', '*', '--plans', $job,
@@ -579,7 +594,8 @@ foreach my $command (@{Cloudmin::CLI::commands()}) {
 
 # The API action set comes from its public contract, not the CLI definitions.
 my @actions =
-	qw(api_accounts create_api_account modify_api_account delete_api_account mute_notifications unmute_notifications retry_notification notifications notification_config save_notification_target save_notification_rule set_notification_target_enabled set_notification_rule_enabled delete_notification_target delete_notification_rule test_notification_target download_ssh_key ssh_keys save_ssh_key delete_ssh_key guest_ssh_keys add_guest_ssh_key remove_guest_ssh_key license check_license change_license deregister_license storage register_pool pool_start pool_stop pool_autostart volume_review delete_volume pool_review unregister_pool options machines statistics statistics_export review create status list cancel cancel_cleanup recover discard start shutdown reboot suspend resume reset reset_password power_cycle force_off autostart snapshots snapshot_create snapshot_restore snapshot_delete bridges bridge_remove_review bridge_remove bridge_status bridge_confirm bridge_rollback settings update add_disk attach_disk detach_disk delete_disk grow_disk add_interface update_interface remove_interface change_media delete clone_options clone image_options capture_image backups backup backup_inspect restore);
+	qw(features feature_machines modify_feature plan_features modify_plan_features
+	   api_accounts create_api_account modify_api_account delete_api_account mute_notifications unmute_notifications retry_notification notifications notification_config save_notification_target save_notification_rule set_notification_target_enabled set_notification_rule_enabled delete_notification_target delete_notification_rule test_notification_target download_ssh_key ssh_keys save_ssh_key delete_ssh_key guest_ssh_keys add_guest_ssh_key remove_guest_ssh_key license check_license change_license deregister_license storage register_pool pool_start pool_stop pool_autostart volume_review delete_volume pool_review unregister_pool options machines statistics statistics_export review create status list cancel cancel_cleanup recover discard start shutdown reboot suspend resume reset reset_password power_cycle force_off autostart snapshots snapshot_create snapshot_restore snapshot_delete bridges bridge_remove_review bridge_remove bridge_status bridge_confirm bridge_rollback settings update add_disk attach_disk detach_disk delete_disk grow_disk add_interface update_interface remove_interface change_media delete clone_options clone image_options capture_image backups backup backup_inspect restore);
 my %mapped;
 foreach my $c (@{Cloudmin::CLI::commands()}) {
 	$mapped{$_} =
@@ -596,6 +612,13 @@ is_deeply([ sort keys %mapped ], [ sort @actions ],
 # Compare the conversion to the expected requests from the named commands above.
 {
 	my %requests = (
+		'list-features' => {},
+		'list-feature-systems' => { feature => 'plugin:sample' },
+		'modify-feature' => { feature => 'webmin_login', enabled => 'yes', default => 'no',
+			revision => 'features-rev' },
+		'get-plan-features' => { plan => 'plan-id' },
+		'modify-plan-features' => { plan => 'plan-id', 'webmin-login' => 0, revision => 'plan-rev',
+			'plugin-field' => [ 'sample:max=4', 'sample:min=1' ] },
 		'clone-system' => { id => $uuid, revision => 'current-revision',
 			'new-name' => 'copy.example.com', mode => 'unchanged',
 			'confirm-unchanged' => 'yes', start => 'no', autostart => 'no' },
@@ -666,6 +689,8 @@ is_deeply([ sort keys %mapped ], [ sort @actions ],
 		{ %edit, changes => $changes }, 0), 'local device edits match --changes-file');
 	is($update->[1]->{changes}->[0]->{disk_gib}, 2048, 'nested disk uses the same units');
 	for my $bad (
+		[modify_feature => { feature => 'webmin_login', enabled => 1 }],
+		[modify_plan_features => { plan => $job, revision => 'v1', 'webmin-login' => 'maybe' }],
 		[update => { %edit, changes => $changes }],
 		[update => { %edit, memory_mib => 1 }],
 		[update => { %edit, memory => '1 Gibberish' }],
@@ -693,6 +718,30 @@ like($out, qr/guest\.example\.com\s+Stopped\s+2\s+2 GiB\s+192\.0\.2\.10/,
 like($out, qr/^guest\.example\.com\n/m, 'multiline record heading');
 like($out, qr/    Autostart: No\n/, 'boolean formatting');
 like($out, qr/    Created Unix time: 1700000000\n/, 'creation epoch retained');
+for my $item ( [ 'list-features', [], 'webmin_login', 'Webmin login' ],
+	       [ 'list-feature-systems', [ qw(--feature webmin_login) ], $uuid, $machine->{name} ] ) {
+	my ($name, $args, $id, $label) = @$item;
+	is((run_cli([ $name, @$args, '--id-only' ]))[1], "$id\n", "$name prints IDs");
+	is((run_cli([ $name, @$args, '--name-only' ]))[1], "$label\n", "$name prints names");
+	like((run_cli([ $name, @$args, '--multiline' ]))[1], qr/^\Q$label\E\n/, "$name has a heading");
+	is(convert_from_json((run_cli([ $name, @$args, '--json' ]))[1])->{data}->[0]->{id},
+	   $id, "$name includes IDs in JSON");
+	}
+($code, $out) = run_cli([ 'list-features' ]);
+like($out, qr/webmin_login\s+Webmin login\s+-\s+-\s+Yes\s+No\s+1/, 'enabled and default are distinct columns');
+{
+	my $plugins = sub { return { features => [
+		{ id => 'plugin:broken', name => 'broken', source => 'plugin', enabled => 1,
+		  machines => undef, unavailable => 1 },
+		{ id => 'plugin:reports', name => 'Reports', source => 'plugin', enabled => 1,
+		  machines => undef } ] } };
+	my $table = (run_cli([ 'list-features' ], $plugins))[1];
+	like($table, qr/plugin:broken\s+Failed to load broken\s+plugin/, 'the table identifies failed plugins');
+	like($table, qr/plugin:reports\s+Reports\s+plugin.*-\s*$/m, 'an unknown count alone is not a load failure');
+	is((run_cli([ 'list-features', '--name-only' ], $plugins))[1], "broken\nReports\n", 'names stay reusable');
+	is_deeply(convert_from_json((run_cli([ 'list-features', '--json' ], $plugins))[1])->{data},
+		$plugins->()->{features}, 'JSON retains the original names, flags and null counts');
+	}
 # Collector availability is a flag in text, with its numeric API type intact.
 for my $available ( 0, 1 ) {
 	my $response = { collector => { available => $available } };
@@ -790,6 +839,13 @@ foreach my $args (
 	[ 'start-system', '--name', 'x', '--id', $uuid ],
 	[ 'start-system', '--name', 'x', '--name', 'y' ],
 	[ 'list-systems', '--bogus' ],
+	[ qw(modify-feature --feature webmin_login) ],
+	[ qw(modify-feature --feature webmin_login --enabled invalid) ],
+	[ qw(modify-feature --feature webmin_login --default invalid) ],
+	[ qw(list-feature-systems) ],
+	[ qw(get-plan-features) ],
+	[ qw(modify-plan-features --plan plan-id) ],
+	[ qw(modify-plan-features --plan plan-id --webmin-login invalid) ],
 	[ 'list-systems', '--state', 'paused2' ],
 	[ 'list-systems', '--STATE', 'running' ],
 	[ 'list-systems', '--json', '--name-only' ], [ 'get-host',

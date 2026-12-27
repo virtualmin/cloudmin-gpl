@@ -257,6 +257,208 @@ for my $acl ({ admin => 0 }, { noconfig => 1 }, { readonly => 1 }) {
 	}
 $readonly = 0;
 
+# Run the local and remote parameter parsers against the same Webmin files.
+for my $remote (0, 1) {
+	local $main::api_account = $remote ? { api_all_vms => 1, api_id => 'a' x 32,
+		api_actions => 'features feature_machines modify_feature plan_features modify_plan_features' } : undef;
+	local %access = $remote ? ( admin => 0, noconfig => 1 ) : ( admin => 1 );
+	local $WebminCore::base_remote_user = $remote ? 'api' : $remote_user;
+	# request(action, fields) reloads the host settings for each request.
+	my $request = sub {
+		my ($action, %fields) = @_;
+		local %config;
+		read_file($file, \%config);
+		my $input = $remote ? \%fields : Cloudmin::CLI::api_input($action, \%fields, 0);
+		return call_vm_api(1, $action, $input);
+		};
+	my $all = $request->('features');
+	is_deeply([ map { $_->{'id'} } @{$all->{'features'}} ],
+		[ qw(webmin_login plugin:hostonly plugin:sample) ], 'host grant includes installed plugins');
+	is_deeply([ map { $_->{'machines'} } @{$all->{'features'}} ], [ 1, 0, 2 ],
+		'API counts include existing assignments of disabled features');
+	my $sample = $all->{'features'}->[2];
+	ok($remote ? !$sample->{'open_url'} && !$sample->{'configure_url'} :
+		$sample->{'open_url'} && $sample->{'configure_url'},
+		'only interactive module users receive plugin links');
+	for my $row (@{$all->{'features'}}) {
+		my $machines = $request->('feature_machines', feature => $row->{'id'});
+		is(scalar(@$machines), $row->{'machines'}, 'search matches count');
+		ok(!grep({ exists $_->{'cloudmin'} } @$machines), 'search omits private VM metadata');
+		}
+	my %change = ( token => 'fixture', revision => $all->{'revision'}, feature => 'webmin_login' );
+	$readonly = 1;
+	eval { $request->('modify_feature', %change, enabled => 1) };
+	ok($@, 'read-only mode refuses feature changes');
+	$readonly = 0;
+	foreach my $invalid ({}, { enabled => 'no', default => 'yes' }, { enabled => 'bad' },
+		{ enabled => 1, default => 'bad' }, { enabled => 1, token => 'bad' },
+		{ enabled => 1, feature => 'unknown' }, { feature => 'plugin:sample', default => 'no' }) {
+		eval { $request->('modify_feature', %change, %$invalid) };
+		ok($@, 'invalid feature change rejected');
+		}
+	is($request->('features')->{'revision'}, $all->{'revision'}, 'invalid changes preserve all settings');
+	my $saved = $request->('modify_feature', %change, enabled => 'yes', default => 'yes');
+	is($request->('modify_feature', %change, enabled => 1, default => 1)->{'revision'},
+		$saved->{'revision'}, 'identical feature change can be retried');
+	eval { $request->('modify_feature', %change, default => 0) };
+	like($@, qr/changed/, 'stale update cannot clear a new default');
+	my %plugin = ( token => 'fixture', revision => $saved->{'revision'}, feature => 'plugin:sample' );
+	$sample::error = 'missing dependency';
+	eval { $request->('modify_feature', %plugin, enabled => 1) };
+	like($@, qr/missing dependency/, 'API checks plugin dependencies');
+	$sample::error = undef;
+	$saved = $request->('modify_feature', %plugin, enabled => 'yes');
+	my $rows = $request->('features')->{'features'};
+	ok($rows->[0]->{'default'} && $rows->[2]->{'enabled'}, 'enabling a plugin keeps the login default');
+	$saved = $request->('modify_feature', %change, revision => $saved->{'revision'}, default => 0);
+	$rows = $request->('features')->{'features'};
+	ok(!$rows->[0]->{'default'} && $rows->[0]->{'enabled'} && $rows->[2]->{'enabled'},
+		'changing just the default preserves other settings');
+
+	my $id = Cloudmin::Presets::default_id();
+	my $plan = $request->('plan_features', plan => $id);
+	my %plan = ( token => 'fixture', plan => $id, revision => $plan->{'revision'} );
+	is($plan->{plugin_fields}->[0]->{module}, 'sample', 'the plan publishes the module ID');
+	my $limit = $remote ? 5 : 4;
+	my %edit = (%plan, 'plugin-field' => "sample:max=$limit");
+	for my $bad ('sample:other=1', 'disabled:max=1', 'sample:max=wrong', [qw(sample:max=1 sample:max=2)]) {
+		eval { $request->('modify_plan_features', %plan, 'webmin-login' => 'no', 'plugin-field' => $bad) };
+		ok($@, 'invalid plugin update rejected');
+		}
+	is_deeply($request->('plan_features', plan => $id), $plan, 'no partial permission or field update');
+	my $edited = $request->('modify_plan_features', %edit);
+	is($edited->{plugin_fields}->[0]->{value}, $limit, 'API saves plugin fields without changing login permissions');
+	is($request->('modify_plan_features', %edit)->{revision}, $edited->{revision}, 'same plugin request can be retried');
+	eval { $request->('modify_plan_features', %plan, 'webmin-login' => 'no') };
+	like($@, qr/plan changed/, 'plugin edits invalidate an older plan revision');
+	$plan{revision} = $edited->{revision};
+	my $resources = get_presets(1)->get('plan', $id)->{'settings'};
+	eval { $request->('modify_plan_features', %plan, token => 'bad', 'webmin-login' => 'no') };
+	like($@, qr/Bad token/, 'changing a plan requires a valid token');
+	my $changed = $request->('modify_plan_features', %plan, 'webmin-login' => 'no');
+	ok(!$request->('plan_features', plan => $id)->{'webmin_login'}, 'plan permission saved');
+	is_deeply(get_presets(1)->get('plan', $id)->{'settings'}, $resources, 'plan resources preserved');
+	eval { $request->('modify_plan_features', %plan, 'webmin-login' => 'yes') };
+	like($@, qr/plan changed/, 'stale plan revision rejected');
+	$changed = $request->('modify_plan_features', %plan, revision => $changed->{'revision'},
+		'webmin-login' => 1);
+	ok($changed->{'webmin_login'}, 'plan permission restored');
+	$saved = $request->('modify_feature', %plugin, revision => $saved->{'revision'}, enabled => 'no');
+	is_deeply($request->('plan_features', plan => $id)->{plugin_fields}, [], 'disabled plugin fields are hidden');
+	eval { $request->('modify_plan_features', %edit, revision => $changed->{revision}) };
+	like($@, qr/plugin field/, 'disabled plugin fields cannot be written');
+	is(get_presets(1)->get('plan', $id)->{plugins}->{sample}->{limit}, $limit, 'disabled plugin settings survive');
+	$request->('modify_feature', %change, revision => $saved->{'revision'}, enabled => 0);
+	eval { $request->('modify_plan_features', %plan, revision => $changed->{'revision'},
+		'webmin-login' => 0) };
+	like($@, qr/disabled/, 'disabling host logins blocks API changes to the plan permission');
+	}
+
+# A plan form needs both callbacks. Published fields can be read-only.
+{
+	my %plugins = (
+		showonly => q{sub show_plan_inputs { die "Incomplete form" }},
+		parseonly => q{sub parse_plan_inputs { die "Incomplete form" }},
+		saveonly => q{sub save_plan_fields { die "Unpublished field" }},
+		limits => q{
+			sub show_plan_inputs { die "Incomplete form" }
+			sub list_plan_fields {
+				die "Expected only the plan" unless @_ == 1;
+				return { id => 'max', desc => 'Maximum CPUs', value => 4, vdesc => 'CPUs' };
+				}
+			},
+		);
+	for my $dir (keys %plugins) {
+		my $root = module_root_directory($dir);
+		mkdir($root) or die $!;
+		write_file("$root/module.info", { desc => $dir, version => '1.0' });
+		write_file_contents("$root/cloudmin_feature.pl", "sub plugin_desc { '$dir' }\n$plugins{$dir}\n1;");
+		}
+	# Webmin can cache the module list across installations in the same
+	# second.
+	flush_webmin_caches();
+	local $main::api_account = { api_id => 'b' x 32, api_all_vms => 1,
+		api_actions => 'features plan_features modify_plan_features' };
+	local $WebminCore::base_remote_user = 'api';
+	local $config{feature_plugins} = 'limits';
+	my $list = call_vm_api(1, 'features', {});
+	my %hooks = map { $_->{id} => $_->{hooks} } @{$list->{features}};
+	for my $dir (qw(showonly parseonly saveonly)) {
+		ok(!exists $hooks{"plugin:$dir"}, "$dir has no usable hooks");
+		}
+	is_deeply($hooks{'plugin:limits'}, ['list_plan_fields'], 'only usable hooks are listed');
+	my $id = Cloudmin::Presets::default_id();
+	my $plan = call_vm_api(1, 'plan_features', { plan => $id });
+	is($plan->{plugin_fields}->[0]->{value}, 4, 'list_plan_fields receives only the plan');
+	eval { call_vm_api(1, 'modify_plan_features', { plan => $id, token => 'fixture',
+		revision => $plan->{revision}, 'plugin-field' => 'limits:max=2' }) };
+	like($@, qr/read-only/, 'a plugin without save_plan_fields publishes read-only values');
+	$config{feature_plugins} = 'showonly';
+	my ($old) = grep { $_->{id} eq 'plugin:showonly' } @{call_vm_api(1, 'features', {})->{features}};
+	is_deeply($old->{hooks}, [], 'an enabled plugin that lost its last hook remains visible for removal');
+	}
+
+# Exercise the real Webmin loader with a plugin that has no settings links
+# or VM assignments. The same disabled plugin must receive no callbacks.
+{
+	my $dir = 'eventonly';
+	my $root = module_root_directory($dir);
+	mkdir($root) or die $!;
+	write_file("$root/module.info", { desc => 'Events', version => '1.0' });
+	write_file_contents("$root/cloudmin_feature.pl", q{
+		sub plugin_desc { 'Events' }
+		sub validate_new_server { push(@eventonly::checks, $_[0]); return undef }
+		1;
+		});
+	flush_webmin_caches();
+	local $main::api_account = { api_id => 'c' x 32, api_all_vms => 1, api_actions => 'features' };
+	local $WebminCore::base_remote_user = 'api';
+	my $list = call_vm_api(1, 'features', {});
+	my ($plugin) = grep { $_->{id} eq 'plugin:eventonly' } @{$list->{features}};
+	is_deeply($plugin->{hooks}, [ qw(validate_new_server) ],
+		  'the API lists the supported hooks of a lifecycle plugin');
+	}
+{
+	local $config{feature_plugins} = 'eventonly sample';
+	my $id_plan = Cloudmin::Presets::default_id();
+	my $plan = call_vm_api(1, 'plan_features', { plan => $id_plan });
+	my $updated = call_vm_api(1, 'modify_plan_features', { plan => $id_plan, token => 'fixture',
+		revision => $plan->{revision}, plugin_field => [ 'sample:max=3' ] });
+	is($updated->{plugin_fields}->[0]->{value}, 3, 'plugin changes work while host logins are disabled');
+	local $WebminCore::base_remote_user = 'customer';
+	my $jobs = get_vm_jobs();
+	my $service = bless({ jobs => $jobs, images => get_image_jobs() }, 'PluginService');
+	local *main::get_vm_service = local *main::get_clone_service = sub { $service };
+	local *PluginService::options = local *PluginService::choices = sub { +{} };
+	for my $action (qw(options clone_options)) {
+		my $choices = call_vm_api(1, $action, {});
+		ok(!grep({ exists $_->{plugins} } @{$choices->{presets}->{plan}->{entries}}),
+		   "$action omits private plugin settings");
+		}
+	local *PluginService::prepare = sub {
+		my ($self, $input) = @_;
+		return { name => $input->{name}, cpus => $input->{cpus}, image => 'fixture',
+			 password_hash => 'private', source_xml => 'private', ssh_keys => 'private' };
+		};
+	local *Cloudmin::Jobs::spawn = sub {};
+	local *main::require_cloudmin_license = sub {};
+	my %input = ( token => 'fixture', name => 'plugin-vm', image => 'fixture', cpus => 6 );
+	for my $action (qw(review create clone)) {
+		my %extra = $action eq 'clone' ? ( id => '11111111-2222-3333-4444-555555555555',
+			clone_mode => 'unchanged', plan => $id_plan ) : ();
+		eval { call_vm_api(1, $action, { %input, %extra }) };
+		like($@, qr/plan allows up to 3 CPUs/, "plan policy rejects $action even without interactive plugin access");
+		}
+	is_deeply($jobs->list(), [], 'rejection submits no job');
+	ok(!exists($eventonly::checks[0]->{password_hash}), 'validation receives no hash');
+	$input{cpus} = 3;
+	call_vm_api(1, 'review', { %input });
+	my $created = call_vm_api(1, 'create', { %input });
+	my $id = $created->{id};
+	is(call_vm_api(1, 'create', { %input })->{id}, $id, 'retry reuses accepted job');
+	is(scalar(@eventonly::checks), 5, 'retry skips validation after submission');
+	}
+
 # A broken plugin can block provisioning. Its administrator must still be
 # able to disable it without changing other assignments or module access.
 {
@@ -292,6 +494,17 @@ $readonly = 0;
 	read_file($file, \%config);
 	is($config{feature_plugins}, 'sample', 'the form disables only the broken plugin');
 	like(features('edit'), qr/value="plugin:broken"[^>]*disabled/, 'a broken plugin cannot be enabled');
+	my $list = call_vm_api(1, 'features', {});
+	my ($broken) = grep { $_->{id} eq 'plugin:broken' } @{$list->{features}};
+	is_deeply([ @$broken{qw(name enabled unavailable hooks machines)} ], [ 'broken', 0, 1, [], undef ],
+		'the API distinguishes a disabled broken module from a working plugin with no machines');
+	my $retry = Cloudmin::CLI::api_input('modify_feature', {
+		feature => 'plugin:broken', enabled => 'no', token => 'fixture', revision => $list->{revision} }, 0);
+	is(call_vm_api(1, 'modify_feature', $retry)->{revision}, $list->{revision}, 'CLI can repeat the disable request');
+	eval { call_vm_api(1, 'modify_feature', { %$retry, enabled => 1 }) };
+	like($@, qr/Cannot load Cloudmin plugin broken/, 'the API also refuses to enable the broken plugin');
+	read_file($file, \%config);
+	is($config{feature_plugins}, 'sample', 'the saved selection stays intact');
 	}
 
 # Release two editors together after both have read the same plan revision.
