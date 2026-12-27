@@ -66,7 +66,7 @@ foreach my $info (get_all_module_infos()) {
 		}
 	# List only supported hooks, never arbitrary Perl functions.
 	my @hooks = grep { plugin_has_hook($dir, $_) }
-		qw(settings_links server_actions feature_vms);
+		qw(settings_links server_actions theme_sections feature_vms);
 	# If an update removed the last usable hook, keep the plugin removable.
 	next unless @hooks || grep { $_ eq $dir } split(' ', $config{'feature_plugins'} // '');
 	my $root = module_root_directory($dir);
@@ -75,6 +75,99 @@ foreach my $info (get_all_module_infos()) {
 			 config => -r "$root/config.info" || -r "$root/config_info.pl" });
 	}
 return sort { $a->{'dir'} cmp $b->{'dir'} } @plugins;
+}
+
+# enabled_plugins(hook, [host]) lists enabled plugins that provide the hook.
+# Skip unavailable modules. If loading a plugin throws an exception, stop
+# VM validation so a creation rule cannot be silently dropped. Other hooks
+# skip that plugin.
+sub enabled_plugins
+{
+my ($hook, $host) = @_;
+my @modules;
+local $main::error_must_die = 1;
+foreach my $dir (split(' ', $config{'feature_plugins'} // '')) {
+	next unless cloudmin_plugin_available($dir, $host);
+	my $loaded = eval { load_cloudmin_plugin($dir) };
+	if ($@) {
+		warn "Cannot load Cloudmin plugin $dir: $@";
+		die "Cannot load Cloudmin plugin $dir for validation\n"
+			if $hook eq 'validate_new_server';
+		}
+	push(@modules, $dir) if $loaded && plugin_has_hook($dir, $hook);
+	}
+return @modules;
+}
+
+# plugin_menu_links([vm]) returns a VM's action links, or the host settings
+# links when no VM is given. A plugin can link only to its own Webmin module.
+sub plugin_menu_links
+{
+my ($vm) = @_;
+return () if $vm && !can_access('view', $vm->{'uuid'});
+my $hook = $vm ? 'server_actions' : 'settings_links';
+my @items;
+local $main::error_must_die = 1;
+foreach my $dir (enabled_plugins($hook)) {
+	my @links = eval { foreign_call($dir, $hook, $vm ? (plugin_server($vm)) : ()) };
+	warn "Cloudmin plugin $dir failed in $hook: $@" if $@;
+	foreach my $link (@links) {
+		next unless ref($link) eq 'HASH';
+		my $title = $link->{$vm ? 'desc' : 'title'} || next;
+		my $url = $link->{'link'} || next;
+		next if ref($title) || ref($url) || $url =~ /\A[a-z][a-z0-9+.-]*:/i;
+		# Cloudmin 9 plugins use /module/page.cgi or ../module/page.cgi.
+		# Other relative paths resolve inside the plugin's module.
+		$url =~ s{^\.\./}{/};
+		$url = "/$dir/$url" unless $url =~ m{^/};
+		next unless $url =~ m{^/\Q$dir\E/} && $url !~ m{\.\.|[\\\s<>"']|%2e|%5c}i;
+		my $item = { type => 'item', desc => html_escape($title), link => $url };
+		# Webmin menus open a new tab for the target 'new'.
+		$item->{'target'} = 'new' if ($link->{'target'} // '') =~ /\A_(?:blank|new)\z/;
+		push(@items, $item);
+		}
+	}
+return @items;
+}
+
+# list_plugin_sections([level]) serves Webmin frame themes and Host Overview.
+# A theme's level alone cannot authorize a host section.
+sub list_plugin_sections
+{
+my ($level) = @_;
+return () if $level && $level != 4;
+my $audience = (!$level && can_access('host')) ? 'for_master' : 'for_owner';
+my @sections;
+local $main::error_must_die = 1;
+foreach my $dir (enabled_plugins('theme_sections')) {
+	my @items = eval { foreign_call($dir, 'theme_sections') };
+	warn "Cloudmin plugin $dir failed in theme_sections: $@" if $@;
+	foreach my $section (@items) {
+		next unless ref($section) eq 'HASH' && $section->{$audience} &&
+			$section->{'title'} && defined($section->{'html'});
+		push(@sections, $section);
+		}
+	}
+return @sections;
+}
+
+# plugin_server(request) builds a fresh record for each call. Worker requests
+# also contain credentials, scripts and private guest XML, which stay private.
+sub plugin_server
+{
+my ($request) = @_;
+my %server = map { $_ => $request->{$_} } grep {
+	exists($request->{$_}) && !ref($request->{$_})
+	} qw(uuid name state active persistent autostart vcpus memory_kib
+	     cpus memory_mib disk_gib pool network template plan source_uuid
+	     install_source firmware start clone_mode snapshot webmin_user);
+# Keep the Cloudmin 9 field names. In Cloudmin 10, status reports the VM's
+# power state when available. In Cloudmin 9 it described Webmin connectivity.
+$server{'id'} = $server{'uuid'} if $server{'uuid'};
+$server{'host'} = $server{'name'} if $server{'name'};
+$server{'manager'} = 'kvm';
+$server{'status'} = $server{'state'} if $server{'state'};
+return \%server;
 }
 
 1;

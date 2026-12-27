@@ -58,6 +58,16 @@ foreach my $dir (qw(sample hostonly)) {
 		sub plugin_check { $sample::error }
 		# Include duplicate and stale machine IDs.
 		sub feature_vms { qw(two two three gone) }
+		sub server_actions {
+			return { desc => 'View & edit', link => "edit.cgi?id=$_[0]->{id}" },
+			       { desc => 'Report', link => "/sample/report.cgi?id=$_[0]->{uuid}", target => '_blank' },
+			       { desc => 'External', link => 'https://example.invalid/' },
+			       { desc => 'Outside', link => '../other/' };
+			}
+		sub theme_sections {
+			return { name => 'admin', title => 'Backups & reports', html => 'Host data', for_master => 1 },
+			       { name => 'user', title => 'User', html => 'My data', for_owner => 1 };
+			}
 		} : '';
 	write_file_contents("$root/cloudmin_feature.pl", qq{
 		$source
@@ -173,6 +183,34 @@ read_file($file, \%config);
 is_deeply([ @config{qw(machine_generate_password machine_host_ssh_key
 			virtualmin_enabled webmin_login webmin_login_default unrelated)} ],
 	  [ 1, 0, 1, 1, 1, 'keep' ], 'saving twice preserves independent module settings');
+{
+	my $vms = FeatureInventory::list_domains();
+	for my $selected (qw(one two)) {
+		my @items = get_menu_items($vms, $selected, 0);
+		is_deeply([ grep { ($_->{link} || '') =~ m{^/(sample|other)/} } @items ], [
+			{ type => 'item', desc => 'View &amp; edit', link => "/sample/edit.cgi?id=$selected" },
+			{ type => 'item', desc => 'Report', link => "/sample/report.cgi?id=$selected", target => 'new' }
+			], "only links in the plugin module follow the selected VM $selected");
+		}
+	my ($settings) = grep { ($_->{id} || '') eq 'global_setting' } get_menu_items([], undef, 0);
+	is_deeply([ grep { ($_->{link} || '') =~ m{^/sample/} } @{$settings->{members}} ],
+		[ { type => 'item', desc => 'Plugin settings', link => '/sample/edit.cgi', target => 'new' } ],
+		'host settings links work without a selected VM');
+	is_deeply([ list_plugin_sections(0) ],
+		[ { name => 'admin', title => 'Backups & reports', html => 'Host data', for_master => 1 } ],
+		'the administrator dashboard receives the original section');
+	my $dashboard = show_dashboard_page({
+		counts => { hosts => 1, vms => 0, running => 0, jobs => 0 },
+		host => {}, readiness => { checks => [] },
+		});
+	like($dashboard, qr/Backups &amp; reports/, 'the dashboard escapes a plugin title once');
+	local $access{admin} = 0;
+	is_deeply([ map { $_->{name} } list_plugin_sections(0) ], [ 'user' ], 'theme cannot elevate a delegated user');
+	is_deeply([ plugin_menu_links($vms->[0]) ], [], 'no action for unassigned guest');
+	local $WebminCore::base_remote_user = 'customer';
+	is_deeply([ list_plugin_sections(4) ], [], 'sections require module access');
+	is_deeply([ plugin_menu_links() ], [], 'settings require module access');
+	}
 eval { features('save', { revision => $revision }) };
 like($@, qr/changed/, 'a stale edit cannot replace another save');
 ok(!-e "$file.lock", 'lock released after errors');

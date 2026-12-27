@@ -41,7 +41,7 @@ No external caller found in that audit uses a renamed helper.
 | Webmin LVM device usage | `list_managed_servers`, `get_parent_server`, `type_kvm_list_disk_devices` | Reports attached block devices and their LVM aliases |
 | Virtualmin GPL IP allocation | `list_managed_servers`, `get_server_ip`, `get_server_ip6` | Address helpers load libvirt addresses on demand and separate IPv4 from IPv6 |
 | Virtualmin GPL system information and SPA theme version display | Optional `get_module_version_and_type` | Absent; callers check whether it exists |
-| Webmin frame dashboard extensions | Optional `list_plugin_sections` | Absent; caller checks whether it exists |
+| Webmin frame dashboard extensions | `list_plugin_sections` | Returns enabled plugin sections for the current user |
 | Virtualmin remote provisioning | `/server-manager/remote.cgi` | Intentionally dropped; a new API and client integration are planned for Virtualmin Connect |
 | Virtualmin Pro additions | No direct Cloudmin references | Uses the shared GPL integration |
 
@@ -61,7 +61,7 @@ These require behavior changes beyond function renaming:
 - Webmin LVM's legacy running-state check expects `down`, rather than
   libvirt's `shutoff`. It conservatively treats attached disks of stopped
   guests as in use too.
-- The optional version helper and plugin sections are skipped when absent.
+- The optional version helper is absent.
   Virtualmin's system-information function omits its Cloudmin version row;
   the SPA theme has a separate fallback.
 - Virtualmin provisioning through the Cloudmin 9 `remote.cgi` protocol is

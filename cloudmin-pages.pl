@@ -253,6 +253,10 @@ $page .= ui_card({
 			  $text{'vm_create_button'}),
 	'body' => $machine_body,
 });
+foreach my $section (list_plugin_sections()) {
+	$page .= ui_card({ title => $section->{'title'},
+			   body => $section->{'html'} });
+	}
 $page .= ui_page_end();
 return $page;
 }
@@ -1388,6 +1392,7 @@ if ($vm) {
 	push(@items, { type => 'item', desc => $text{'left_statistics'},
 		       link => "$base/statistics.cgi?id=$id" })
 		if (statistics_enabled());
+	push(@items, plugin_menu_links($vm));
 	}
 # Separate guest actions from host tools; an empty host already has a divider.
 push(@items, { type => 'hr' }) if ($vm);
@@ -1418,7 +1423,8 @@ push(@items,
 			    link => "$base/api_access.cgi" }) : ()),
 	       (!$readonly && can_edit_features()
 		       ? ({ type => 'item', desc => $text{'features_title'},
-			    link => "$base/edit_newfeatures.cgi" }) : ()),
+			    link => "$base/edit_newfeatures.cgi" },
+			  plugin_menu_links()) : ()),
 	       (!$access{'noconfig'} && !$config{'noprefs'}
 		       ? ({ type => 'item',
 			    desc => $text{'left_config'},
