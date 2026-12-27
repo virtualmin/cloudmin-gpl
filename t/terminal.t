@@ -241,7 +241,8 @@ is($settings->{'id'}, 'global_setting', 'settings use Virtualmin category ID');
 is($settings->{'desc'}, 'System Settings', 'settings category label');
 is_deeply(
 	[ map { $_->{'link'} } @{$settings->{'members'}} ],
-	[ '/server-manager/api_access.cgi', '/config.cgi?server-manager',
+	[ '/server-manager/api_access.cgi', '/server-manager/edit_newfeatures.cgi',
+	  '/config.cgi?server-manager',
 	  '/server-manager/edit_newtmpl.cgi',
 	  '/server-manager/edit_newplan.cgi',
 	  '/server-manager/ssh_keys.cgi' ],
@@ -316,7 +317,8 @@ ok(grep({ un_urlize($_->{'link'} || '') eq
 ($settings) = grep { ($_->{'type'} || '') eq 'cat' } @menu;
 is_deeply(
 	[ map { $_->{'link'} } @{$settings->{'members'}} ],
-	[ '/server-manager/api_access.cgi', '/config.cgi?server-manager',
+	[ '/server-manager/api_access.cgi', '/server-manager/edit_newfeatures.cgi',
+	  '/config.cgi?server-manager',
 	  '/server-manager/edit_newtmpl.cgi', '/server-manager/edit_newplan.cgi',
 	  '/server-manager/pro/list_keys.cgi', '/server-manager/pro/license.cgi' ],
 	'API Access comes first in Pro System Settings');

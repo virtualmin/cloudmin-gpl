@@ -8,6 +8,9 @@ use Cwd ();
 require(
 	Cwd::abs_path(File::Basename::dirname(__FILE__).
 		      '/cloudmin-config-lib.pl'));
+require(
+	Cwd::abs_path(File::Basename::dirname(__FILE__).
+		      '/cloudmin-features-lib.pl'));
 # Load ACL helpers once, even when callers use different paths.
 require(
 	Cwd::abs_path(File::Basename::dirname(__FILE__).
@@ -1413,6 +1416,9 @@ push(@items,
 	       (!$readonly && can_access('manage')
 		       ? ({ type => 'item', desc => $text{'apiaccess_title'},
 			    link => "$base/api_access.cgi" }) : ()),
+	       (!$readonly && can_edit_features()
+		       ? ({ type => 'item', desc => $text{'features_title'},
+			    link => "$base/edit_newfeatures.cgi" }) : ()),
 	       (!$access{'noconfig'} && !$config{'noprefs'}
 		       ? ({ type => 'item',
 			    desc => $text{'left_config'},

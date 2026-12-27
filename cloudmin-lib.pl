@@ -7,6 +7,7 @@ use Cwd ();
 require(
 	Cwd::abs_path(File::Basename::dirname(__FILE__).
 		      '/cloudmin-access-lib.pl'));
+require(Cwd::abs_path(File::Basename::dirname(__FILE__).'/cloudmin-features-lib.pl'));
 no warnings 'once';
 use Digest::SHA qw(sha256_hex);
 use WebminCore qw(convert_to_json);

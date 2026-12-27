@@ -1,0 +1,24 @@
+<header>Features and Plugins</header>
+
+<p>Enabling Webmin logins lets administrators give a customer access to one
+virtual machine in Cloudmin. The machine's plan must also allow new logins.
+Disabling this feature clears the default and leaves existing logins in place.</p>
+
+<p>Making Webmin login the default preselects it when you create a machine in
+the browser. You still need to supply a new username and password. The CLI and
+API create a login only when you supply both, regardless of this default.</p>
+
+<p>Cloudmin counts machines with a dedicated customer login, including stopped
+machines. Giving an existing Webmin user access to a machine does not change
+the count. Deleting a machine also removes its dedicated login.</p>
+
+<p>Plugins can add VM actions, settings, dashboard information and plan
+limits. They can also check new machines and respond to changes. Enabling
+a plugin leaves each user's Webmin module permissions unchanged.</p>
+
+<p>Disabling a plugin keeps its plan settings and machine assignments.
+You can still list the machines that use it. A plugin that
+provides only host settings reports zero machines. An unavailable count means
+Cloudmin could not determine which machines use the feature or plugin.</p>
+
+<footer>
