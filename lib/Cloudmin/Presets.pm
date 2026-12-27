@@ -314,6 +314,17 @@ if ($kind eq 'plan') {
 	my $login = $record->{'allow_webmin_login'} // 1;
 	die "Invalid Webmin login permission\n" if ref($login) || $login !~ /\A[01]\z/;
 	$clean{'allow_webmin_login'} = 0 + $login;
+	# Keep plugin fields outside the resource settings passed to libvirt.
+	# Preserve them when the plugin is disabled or unavailable.
+	if (exists $record->{'plugins'}) {
+		my $plugins = $record->{'plugins'};
+		die "Invalid plugin settings\n" unless ref($plugins) eq 'HASH';
+		foreach my $values (values %$plugins) {
+			die "Invalid plugin settings\n" unless ref($values) eq 'HASH' &&
+				!grep { ref($_) } values %$values;
+			}
+		$clean{'plugins'} = $plugins if keys %$plugins;
+		}
 	# Plans use whole MiB and GiB, independently of the
 	# current host's capacity.
 	foreach my $field (fields($kind)) {
@@ -398,6 +409,7 @@ my ($plan) = @_;
 my @values = (@$plan{qw(name description allow_webmin_login)},
 	      @{$plan->{'settings'}}{fields('plan')});
 my @fields = map { defined($_) ? "$_" : '' } @values;
+push(@fields, $plan->{'plugins'}) if $plan->{'plugins'} && keys %{$plan->{'plugins'}};
 return sha256_hex(convert_to_json(\@fields, 0, 1, 1));
 }
 

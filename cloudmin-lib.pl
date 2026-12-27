@@ -288,8 +288,7 @@ if ($action eq 'clone_options' || $action eq 'image_options') {
 		return $choices;
 		}
 	return $choices if $action eq 'image_options';
-	$choices->{'presets'} =
-		{ map { $_ => get_presets()->list($_) } qw(template plan) };
+	$choices->{'presets'} = creation_presets();
 	return $choices;
 	}
 if ($action eq 'snapshots') {
@@ -309,8 +308,7 @@ if ($action eq 'settings') {
 	}
 if ($action eq 'options') {
 	# Reading form choices does not require a signed token.
-	return { %{$service->options()}, presets => {
-		map { $_ => get_presets()->list($_) } qw(template plan) } };
+	return { %{$service->options()}, presets => creation_presets() };
 	}
 if ($action eq 'status') {
 	my $job = $jobs->get($input->{'job'}, $job_owner) ||
@@ -527,6 +525,7 @@ if ($action eq 'review') {
 	prepare_vm_login($login, $login_password) if $new_login;
 	my $hash = get_vm_password_hash($jobs, $input, $password);
 	my $review = $service->prepare($input, undef, $hash);
+	validate_plugin_server($review, $input);
 	# The browser receives only a status flag, never the retained hash.
 	$review->{'password_set'} = delete($review->{'password_hash'}) ? 1 : 0;
 	return { map { $_ => $review->{$_} } qw(name cpus memory_mib disk_gib
@@ -611,6 +610,7 @@ if ($action eq 'clone') {
 				: undef;
 		my $request =
 			get_clone_service()->prepare($resolved, $id, $hash);
+		validate_plugin_server($request, $resolved);
 		# Reserve both machines before discarding a
 		# retained form credential.
 		$request->{'fingerprint'} = $fingerprint;
@@ -648,6 +648,7 @@ if ($action eq 'create') {
 			my $hash =
 				get_vm_password_hash($jobs, $input, $password);
 			my $request = $service->prepare($input, undef, $hash);
+			validate_plugin_server($request, $input);
 			if ($new_login) {
 				$request->{'webmin_user'} = $login;
 				$request->{'webmin_user_hash'} = $login_hash;

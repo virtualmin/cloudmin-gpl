@@ -53,7 +53,9 @@ foreach my $dir (qw(sample hostonly)) {
 	write_file("$root/module.info", { desc => $name, version => '1.2',
 					  hidden => $dir eq 'hostonly' ? 1 : 0 });
 	write_file_contents("$root/config.info", '');
-	my $source = "sub plugin_desc { '$name' }";
+	# Load the published example unchanged, with additional test hooks.
+	my $source = $dir eq 'sample' ? read_file_contents("$module_root_directory/examples/cpu-policy/cloudmin_feature.pl")
+		: "sub plugin_desc { '$name' }";
 	my $hooks = $dir eq 'sample' ? q{
 		# Refuse activation when a dependency is missing.
 		sub plugin_check { $sample::error }
@@ -212,6 +214,28 @@ is_deeply([ @config{qw(machine_generate_password machine_host_ssh_key
 	is_deeply([ list_plugin_sections(4) ], [], 'sections require module access');
 	is_deeply([ plugin_menu_links() ], [], 'settings require module access');
 	}
+{
+	my $store = get_presets();
+	my $id = Cloudmin::Presets::default_id();
+	my $plan = $store->get('plan', $id);
+	my $form = show_preset_form('plan', $plan, {}, 'fixture');
+	like($form, qr/name="cpu_policy_limit"/, 'the plugin renders its plan fields');
+	my %fields = $form =~ /name="(plugin_sample|plan_revision|token)"[^>]*value="([^"]+)"/g;
+	ok($fields{plugin_sample}, 'the editor identifies displayed plugins');
+	local %in = (%fields, id => $id, name => $plan->{name}, description => $plan->{description},
+		     %{$plan->{settings}}, cpu_policy_limit => '3');
+	local $ENV{REQUEST_METHOD} = 'POST';
+	preset_page('plan', 'save');
+	preset_page('plan', 'save');
+	my $saved = $store->get('plan', $id);
+	is_deeply($saved->{plugins}, { sample => { limit => 3 } }, 'the saved plan keeps plugin data separate');
+	$in{plan_revision} = Cloudmin::Presets::plan_revision($saved);
+	$in{cpus} = 5;
+	$in{cpu_policy_limit} = 'bad';
+	eval { preset_page('plan', 'save') };
+	like($@, qr/CPU limit/, 'plugin rejects an invalid field');
+	is_deeply($store->get('plan', $id), $saved, 'invalid plugin input leaves all plan fields unchanged');
+	}
 eval { features('save', { revision => $revision }) };
 like($@, qr/changed/, 'a stale edit cannot replace another save');
 ok(!-e "$file.lock", 'lock released after errors');
@@ -254,6 +278,11 @@ $readonly = 0;
 	like($row, qr/Failed to load broken/, 'the row names the failed module');
 	like($row, qr/Unavailable/, 'no misleading machine count for a failed plugin');
 	unlike($row, qr/Show machines|Configure|Open/, 'a failed plugin offers no module actions');
+	{
+		local $SIG{__WARN__} = sub { };
+		eval { validate_plugin_server({}, {}) };
+		like($@, qr/Cannot load Cloudmin plugin broken/, 'discovery cannot make a partial plugin pass validation');
+		}
 	{
 		local $WebminCore::base_remote_user = 'customer';
 		unlike(features('edit'), qr/plugin:broken/, 'the recovery row still requires module access');

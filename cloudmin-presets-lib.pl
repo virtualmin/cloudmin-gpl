@@ -28,6 +28,16 @@ return Cloudmin::Presets->new(directory => $module_config_directory,
 			      log => sub { webmin_log(@_); });
 }
 
+# creation_presets() keeps plugin data out of VM and clone form defaults.
+# Plugins choose which fields to publish through the plan API.
+sub creation_presets
+{
+my $store = get_presets();
+my $plans = $store->list('plan');
+delete $_->{'plugins'} for @{$plans->{'entries'}};
+return { template => $store->list('template'), plan => $plans };
+}
+
 # get_template_users() maps template IDs to existing or pending guest names.
 # Deletion holds create-host until the configuration write finishes.
 sub get_template_users
@@ -97,6 +107,9 @@ if ($kind eq 'plan') {
 	if ($config{'webmin_login'} && $input->{'login_present'}) {
 		$record{'allow_webmin_login'} = $input->{'allow_webmin_login'} // 0;
 		}
+	# Plugins update a copy, never the saved record.
+	$record{'plugins'} = { %{$base->{'plugins'} || {}} };
+	parse_plugin_plan_inputs(\%record, $input);
 	# Convert displayed units; round larger memory units to stored whole MiB
 	# while retaining the existing disk-size precision.
 	%settings =
@@ -448,6 +461,7 @@ if ($kind eq 'plan') {
 		$text{'features_webmin_login'}, $allowed, undef,
 		$disabled || !$config{'webmin_login'}), 2);
 	$page .= ui_hidden_table_end('features');
+	$page .= plugin_plan_inputs($record);
 	$page .= ui_hidden('login_present', 1) if $config{'webmin_login'};
 	$page .= ui_hidden('plan_revision', Cloudmin::Presets::plan_revision($record)) if $record->{'id'};
 	}
@@ -633,6 +647,7 @@ my $ok = eval {
 			$record->{'cloneof'} = $default->{'id'};
 			$record->{'settings'} = $default->{'settings'};
 			$record->{'allow_webmin_login'} = $default->{'allow_webmin_login'};
+			$record->{'plugins'} = $default->{'plugins'};
 			}
 		my $section = $in{'new'}
 			? template_section('basic')

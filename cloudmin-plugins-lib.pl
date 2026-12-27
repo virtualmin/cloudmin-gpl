@@ -66,7 +66,8 @@ foreach my $info (get_all_module_infos()) {
 		}
 	# List only supported hooks, never arbitrary Perl functions.
 	my @hooks = grep { plugin_has_hook($dir, $_) }
-		qw(settings_links server_actions theme_sections feature_vms);
+		qw(settings_links server_actions theme_sections feature_vms
+		   show_plan_inputs parse_plan_inputs validate_new_server);
 	# If an update removed the last usable hook, keep the plugin removable.
 	next unless @hooks || grep { $_ eq $dir } split(' ', $config{'feature_plugins'} // '');
 	my $root = module_root_directory($dir);
@@ -151,6 +152,47 @@ foreach my $dir (enabled_plugins('theme_sections')) {
 return @sections;
 }
 
+# plugin_plan_values(plan, dir) gives the caller a private copy of its fields.
+sub plugin_plan_values
+{
+my ($plan, $dir) = @_;
+return { %{($plan->{'plugins'} || {})->{$dir} || {}} };
+}
+
+# plugin_plan_inputs(plan) renders each plugin's table rows separately. Only
+# sections that appeared in this form can be changed by its submission.
+sub plugin_plan_inputs
+{
+my ($plan) = @_;
+my $html = '';
+local $main::error_must_die = 1;
+foreach my $dir (enabled_plugins('show_plan_inputs')) {
+	my $values = plugin_plan_values($plan, $dir);
+	my $title = foreign_call($dir, 'plugin_desc');
+	my $start = ui_hidden_table_start(html_escape($title), 'width=100%', 2, "plugin_$dir", 0);
+	my $rows = foreign_call($dir, 'show_plan_inputs', $values, !$plan->{'id'});
+	my $end = ui_hidden_table_end("plugin_$dir");
+	$html .= $start.$rows.$end.ui_hidden("plugin_$dir", 1) if $rows;
+	}
+return $html;
+}
+
+# parse_plugin_plan_inputs(plan, input) lets each plugin change only its own
+# settings. Validation finishes before the plan store takes its write lock.
+sub parse_plugin_plan_inputs
+{
+my ($plan, $input) = @_;
+local $main::error_must_die = 1;
+foreach my $dir (enabled_plugins('parse_plan_inputs')) {
+	next unless $input->{"plugin_$dir"};
+	my $values = plugin_plan_values($plan, $dir);
+	my %fields = %$input;
+	delete @fields{qw(token plan_revision)};
+	foreign_call($dir, 'parse_plan_inputs', $values, !$input->{'id'}, \%fields);
+	$plan->{'plugins'}->{$dir} = $values;
+	}
+}
+
 # plugin_server(request) builds a fresh record for each call. Worker requests
 # also contain credentials, scripts and private guest XML, which stay private.
 sub plugin_server
@@ -168,6 +210,27 @@ $server{'host'} = $server{'name'} if $server{'name'};
 $server{'manager'} = 'kvm';
 $server{'status'} = $server{'state'} if $server{'state'};
 return \%server;
+}
+
+# validate_plugin_server(request, presets) runs the same creation policy on
+# preview and submission. Plugins receive only their own plan settings.
+sub validate_plugin_server
+{
+my ($request, $presets) = @_;
+my @plugins = enabled_plugins('validate_new_server', 1);
+return unless @plugins;
+my $store = get_presets(1);
+my $id = $presets->{'plan'} || $store->list('plan')->{'default'};
+my $plan = $store->get('plan', $id);
+local $main::error_must_die = 1;
+foreach my $dir (@plugins) {
+	my $server = plugin_server($request);
+	$server->{'plan'} = $id;
+	$server->{'template'} = $presets->{'template'} if $presets->{'template'};
+	my $values = plugin_plan_values($plan, $dir);
+	my $error = foreign_call($dir, 'validate_new_server', $server, $values);
+	die "$dir: $error\n" if $error;
+	}
 }
 
 1;
