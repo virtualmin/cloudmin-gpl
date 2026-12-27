@@ -394,6 +394,33 @@ report(\@seen);
             )
             self.assertFalse(self.directory.joinpath('request.json').exists())
 
+    # test_setup_permissions(self) checks files created by real child shells
+    # and the private files the helper writes around them.
+    def test_setup_permissions(self):
+        self.config['packages'] = 'clamav'
+        outputs = ['package-file', 'main.cvd']
+        if (ROOT / 'guest-scripts.pl').is_file():
+            self.config.update(
+                before_script=': > before', after_script=': > after'
+            )
+            outputs.extend(['before', 'after'])
+        manager = self.directory / 'dnf'
+        manager.write_text('#!/bin/sh\n: > package-file\n')
+        manager.chmod(0o700)
+        self.save('status.json', dict(stage='queued'))
+        self.save('request.json', {})
+        self.invoke(r'''
+            local $ENV{PATH} = $DIRECTORY;
+            local *download = sub { "#!/bin/sh\n: > main.cvd\n" };
+            install($data->{config});
+            command(['/bin/sh', '-c', ': > "$1/control"', 'sh', $DIRECTORY]);
+        ''')
+        self.assertEqual(self.status()['stage'], 'complete')
+        for name in outputs:
+            self.assertEqual((self.directory / name).stat().st_mode & 0o777, 0o644, name)
+        for name in ('install.log', 'status.json', 'run.lock', 'control'):
+            self.assertEqual((self.directory / name).stat().st_mode & 0o777, 0o600, name)
+
     # test_installer(self) uses an in-memory download fixture, never
     # the network.
     def test_installer(self):

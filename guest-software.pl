@@ -124,6 +124,8 @@ if (!$pid) {
 			# configured guest context.
 			open(STDERR, '>&', \*STDOUT) || die;
 			chdir($DIRECTORY) || die;
+			# Guest software must not inherit the helper's private umask.
+			umask(0022);
 			@ENV{qw(DEBIAN_FRONTEND INTERACTIVE_MODE CLOUDMIN_VM_UUID CLOUDMIN_HOSTNAME CLOUDMIN_GUEST_USER)} =
 				( 'noninteractive', 'off', $config->{'uuid'},
 				  $config->{'hostname'} || '',
