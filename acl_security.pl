@@ -82,9 +82,13 @@ error($text{'acl_invalid_vm'}) if (grep {
 # Lowercase and deduplicate UUIDs before saving assignments.
 my %seen;
 $o->{'vms'} = join(' ', grep { !$seen{$_}++ } map { lc } @vms);
-# Save each grant independently; unchecked or omitted fields revoke it.
+# Keep hidden permissions unchanged, even if the request includes them.
+%saved = get_group_module_acl($in{'_acl_group'}, $module_name, 1)
+	if $in{'_acl_group'};
+my %editable = map { $_ => 1 } vm_login_grants();
 foreach my $grant (Cloudmin::Access::grants()) {
-	$o->{$grant} = ($in{$grant} || '') eq '1' ? 1 : 0;
+	my $value = $editable{$grant} ? $in{$grant} : $saved{$grant};
+	$o->{$grant} = ($value // '') eq '1' ? 1 : 0;
 	}
 # Derive noconfig from the role, regardless of any submitted value.
 $o->{'noconfig'} = $o->{'admin'} ? 0 : 1;

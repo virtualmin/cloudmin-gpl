@@ -6,6 +6,7 @@ use lib "$Bin/lib";
 use CloudminTest;
 use WebminCore;
 use Test::More;
+use File::Temp qw(tempdir);
 our (%in, %text);
 # Load the real editor hooks with Webmin widgets, without initializing a host.
 $INC{'server-manager-lib.pl'} = 1;
@@ -19,6 +20,9 @@ local *main::error = sub { die $_[0]; };
 my $inventory = bless({ }, 'EditorInventory');
 # get_libvirt() returns a host inventory fixture without connecting to libvirt.
 local *main::get_libvirt = sub { return $inventory; };
+# has_ssh_key_manager() simulates whether the Pro key manager is installed.
+my $keys = 1;
+local *main::has_ssh_key_manager = sub { $keys };
 # list_domains(self) supplies a guest name that must be escaped in the editor.
 local *EditorInventory::list_domains = sub {
 	return [ { uuid => $id, name => '<script>guest</script>' } ];
@@ -71,12 +75,38 @@ for my $value ( '*', 'guest-name', "$id\0../host", 'id='.$id ) {
 	ok(!$updated{'admin'} && $updated{'noconfig'} && $updated{'power'} &&
 	   !$updated{'console'}, 'only individual grants can change');
 }
+# Webmin saves user and group permissions separately, even for the same name.
+{
+	local $main::module_name = 'server-manager';
+	local $main::no_miniserv_userdb = 1;
+	local $WebminCore::config_directory = tempdir(CLEANUP => 1);
+	local @WebminCore::root_directories = ($WebminCore::config_directory);
+	for my $type (qw(user group)) {
+		my $save = $type eq 'user' ? \&save_module_acl : \&save_group_module_acl;
+		for my $old (1, 0) {
+			$save->({ guest_keys => $old }, 'customer', $main::module_name, 1);
+			local %in = ( "_acl_$type" => 'customer', vms => $id, power => 1 );
+			my %updated;
+			$keys = 0;
+			# Omit the hidden field when access is on.
+			# When access is off, try to turn it on.
+			$in{guest_keys} = 1 unless $old;
+			acl_security_save(\%updated);
+			is_deeply([ @updated{qw(power guest_keys)} ], [ 1, $old ],
+				  "$type guest SSH key access stays at $old");
+			$keys = 1;
+			$in{guest_keys} = 1 - $old;
+			acl_security_save(\%updated);
+			is($updated{guest_keys}, $in{guest_keys},
+			   "Pro saves $type SSH key access as $in{guest_keys}");
+			}
+		}
+}
 # Keep assignments to missing VMs and escape VM names when rendering the form.
 my $html;
 open(my $out, '>', \$html) or die $!;
 {
 	local *STDOUT = $out;
-	local *main::has_ssh_key_manager = sub { 1 };
 	print ui_table_start(undef, undef, 4);
 	acl_security_form({ admin => 0, vms => "$id $stale", power => 1 });
 	}
