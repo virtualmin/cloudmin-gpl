@@ -9,6 +9,7 @@ use Test::More;
 our (%in, %text);
 # Load the real editor hooks with Webmin widgets, without initializing a host.
 $INC{'server-manager-lib.pl'} = 1;
+require "$Bin/../cloudmin-access-lib.pl";
 require "$Bin/../acl_security.pl";
 my $id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 my $stale = '11111111-2222-3333-4444-555555555555';
@@ -33,7 +34,8 @@ my %saved;
 %in = ( admin => 0, vms => uc($id)."\0$id", power => 1, console => 1 );
 acl_security_save(\%saved);
 is_deeply(\%saved, { admin => 0, vms => $id, power => 1, force => 0,
-		     console => 1, terminal => 0, password => 0,
+		     console => 1, terminal => 0, password => 0, guest_keys => 0,
+		     (map { $_ => 0 } Cloudmin::Access::edit_grants()),
 		     noconfig => 1 },
 	  'editor saves explicit grants and forbids host configuration');
 # Password reset can be delegated without granting power controls.
@@ -57,7 +59,13 @@ for my $value ( '*', 'guest-name', "$id\0../host", 'id='.$id ) {
 	local *main::get_module_acl = sub { ( login_job => 'b' x 32, vms => $id ) };
 	local %in = ( _acl_user => 'customer', admin => 1, vms => "$id $stale", power => 1 );
 	my %updated;
+	$in{'edit_memory'} = 1;
 	acl_security_save(\%updated);
+	ok($updated{'edit_memory'} && !$updated{'edit_cpus'},
+	   'a dedicated login can receive just the memory grant');
+	delete $in{'edit_memory'};
+	acl_security_save(\%updated);
+	is($updated{'edit_memory'}, 0, 'an omitted grant is revoked');
 	is($updated{'vms'}, $id, 'a provisioned login keeps exactly its own VM');
 	is($updated{'login_job'}, 'b' x 32, 'ownership survives permission edits');
 	ok(!$updated{'admin'} && $updated{'noconfig'} && $updated{'power'} &&
@@ -68,11 +76,15 @@ my $html;
 open(my $out, '>', \$html) or die $!;
 {
 	local *STDOUT = $out;
+	local *main::has_ssh_key_manager = sub { 1 };
 	print ui_table_start(undef, undef, 4);
 	acl_security_form({ admin => 0, vms => "$id $stale", power => 1 });
 	}
 like($html, qr/\Q$id\E/, 'current VM can be assigned');
 like($html, qr/\Q$stale\E/, 'missing VM assignment survives unrelated edits');
+for my $grant (qw(guest_keys edit_cpus edit_memory edit_disk edit_description edit_boot edit_link)) {
+	like($html, qr/name="\Q$grant\E"/, "$grant appears in Webmin permissions");
+	}
 unlike($html, qr/<script>/,
        'VM names cannot inject HTML into permission editor');
 done_testing();

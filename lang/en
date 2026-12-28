@@ -1024,7 +1024,15 @@ vm_phase_power_cycle_start=Starting with the saved settings ..
 log_vm_power_cycle=Power cycled virtual machine $1
 
 acl_admin=Host administrator?
-acl_scope_note=Host administrators can manage all virtual machines and host resources. Other users can view their assigned virtual machines and use the controls allowed below. Only host administrators can create, edit or delete virtual machines, manage snapshots or use host tools. Webmin read-only mode blocks changes, consoles and SSH terminals.
+acl_scope_note=Host administrators manage all machines and host resources. Only they can create or delete machines, manage snapshots and use host tools. Other users can view their assigned machines and perform only the actions you allow. Webmin read-only mode blocks changes, consoles and SSH terminals.
+acl_edit_note=Changing the CPU count, adjusting memory or growing the system disk requires a resource plan. The plan's current limits and the machine's CPU and memory limits apply. Only host administrators can raise hardware limits, attach devices, switch networks or set bandwidth limits.
+acl_edit_cpus=Change CPU count?
+acl_edit_memory=Change memory allocation?
+acl_edit_disk=Grow the system disk?
+acl_edit_description=Edit the description?
+acl_edit_boot=Change the first boot device and boot menu?
+acl_edit_link=Connect or disconnect existing network interfaces?
+acl_guest_keys=Manage SSH public keys inside the guest?
 acl_vms=Assigned virtual machines
 acl_power=Start, shut down, reboot, pause, resume and set start at boot?
 acl_force=Force power off and hard reset?

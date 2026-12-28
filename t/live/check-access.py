@@ -155,7 +155,11 @@ def permissions(name, values):
         assert ('_acl_user', name) in form.fields, (
             'Webmin ACL editor did not open'
         )
-        editable = ('admin', 'vms', 'power', 'force', 'console', 'terminal')
+        editable = (
+            'admin', 'vms', 'power', 'force', 'console', 'terminal', 'password',
+            'guest_keys', 'edit_cpus', 'edit_memory', 'edit_disk',
+            'edit_description', 'edit_boot', 'edit_link',
+        )
         fields = [
             (key, value) for key, value in form.fields if key not in editable
         ]

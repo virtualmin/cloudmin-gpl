@@ -12,14 +12,15 @@ require(Cwd::abs_path("$Bin/../cloudmin-access-lib.pl"));
 # Compare default administrator access with assigned viewer and operator roles.
 my $one = '11111111-2222-3333-4444-555555555555';
 my $other = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
-my @grants = qw(power force console terminal password);
+my @grants = qw(power force console terminal password guest_keys edit_cpus edit_memory
+		edit_disk edit_description edit_boot edit_link);
 my $admin = Cloudmin::Access->new({ });
 my $readonly = Cloudmin::Access->new({ }, 1);
 my $viewer = Cloudmin::Access->new({ admin => 0, vms => uc($one) });
 my $operator = Cloudmin::Access->new({ admin => 0, vms => $one,
 				       map { $_ => 1 } @grants });
 # Check each role's grants, VM assignments and read-only restrictions together.
-for my $grant ( 'host', 'manage', 'view', @grants ) {
+for my $grant ( 'host', 'manage', 'view', 'edit', @grants ) {
 	ok($admin->allows($grant, $one),
 	   "existing administrator retains $grant");
 	is($readonly->allows($grant, $one), $grant =~ /^(host|view)$/ ? 1 : 0,
@@ -42,6 +43,9 @@ for my $grant (@grants) {
 		Cloudmin::Access->new({ admin => 0, vms => $one, $grant => 1 });
 	ok($policy->allows($grant, $one),
 	   "$grant can be granted independently");
+	is($policy->allows('edit', $one), $grant =~ /^edit_/ ? 1 : 0,
+	   "only edit permissions open the resource editor ($grant)");
+	ok(!$policy->allows('edit', $other), 'editor requires the assigned VM');
 	ok(!$policy->allows($_, $one),
 	   "$grant does not imply $_") for grep { $_ ne $grant } @grants;
 	}
@@ -128,7 +132,7 @@ for my $action (
 is($calls, 0, 'all denials happened before store creation');
 is_deeply(call_vm_api(1, 'options', { }), { permissions => {
 	power => 1, force => 0, console => 0, terminal => 0,
-	password => 0 } },
+	password => 0, guest_keys => 0, (map { $_ => 0 } Cloudmin::Access::edit_grants()) } },
 	  'operator options contain no host resources');
 
 done_testing();

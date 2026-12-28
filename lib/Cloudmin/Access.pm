@@ -4,6 +4,18 @@ package Cloudmin::Access;
 use strict;
 use warnings;
 
+# edit_grants() lists the independent permissions for the VM editor.
+sub edit_grants
+{
+return qw(edit_cpus edit_memory edit_disk edit_description edit_boot edit_link);
+}
+
+# grants() lists the permissions Webmin can delegate for assigned machines.
+sub grants
+{
+return (qw(power force console terminal password guest_keys), edit_grants());
+}
+
 # new(class, acl, [readonly]) builds the effective permissions. Missing
 # administrator settings preserve access for existing module users. readonly
 # defaults to false; true blocks changes, consoles and terminals.
@@ -19,7 +31,7 @@ my %vms = map { lc($_) => 1 } grep {
 return bless { admin => !defined($acl->{'admin'}) || $acl->{'admin'} eq '1',
 	       readonly => $readonly ? 1 : 0, vms => \%vms,
 	       grants => { map { $_ => ($acl->{$_} || '') eq '1' ? 1 : 0 }
-			   qw(power force console terminal password) } },
+			   grants() } },
        $class;
 }
 
@@ -36,15 +48,21 @@ return $host ? 1 : 0 if ($action eq 'host');
 return $host && !$self->{'readonly'} ? 1 : 0
 	if ($action eq 'recover' || $action eq 'manage');
 # Unknown actions are denied for everyone, including administrators.
-return 0 if ($action !~ /\A(?:view|power|force|console|terminal|password)\z/);
+return 0 unless $action eq 'view' || $action eq 'edit' ||
+		exists $self->{'grants'}->{$action};
 # Each delegated operation requires an assignment, regardless of its grant.
 my $visible = $self->{'admin'} || (defined($id) && !ref($id) &&
 				   $self->{'vms'}->{lc($id)});
 return 0 if (!$visible);
 # Assignment alone allows viewing; changes and connections need explicit grants.
 return 1 if ($action eq 'view');
-return !$self->{'readonly'} && ($self->{'admin'} ||
-				$self->{'grants'}->{$action}) ? 1 : 0;
+return 0 if $self->{'readonly'};
+return 1 if $self->{'admin'};
+# Any edit permission opens the resource editor. Saving changes still
+# requires permission for each field.
+return scalar(grep { $self->{'grants'}->{$_} } edit_grants()) ? 1 : 0
+	if $action eq 'edit';
+return $self->{'grants'}->{$action};
 }
 
 1;

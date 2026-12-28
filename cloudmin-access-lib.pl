@@ -10,6 +10,12 @@ require(
 		      '/lib/Cloudmin/Access.pm'));
 our ($api_account, $api_scope, $remote_user, %access, %text, $module_name);
 
+# vm_login_grants() lists the permissions supported by this installation.
+sub vm_login_grants
+{
+return grep { $_ ne 'guest_keys' || has_ssh_key_manager() } Cloudmin::Access::grants();
+}
+
 # api_job_owner() names the owner of this request's tokens and jobs. The
 # account ID keeps a deleted login's jobs from a new login with the same name.
 sub api_job_owner

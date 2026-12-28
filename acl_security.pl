@@ -50,7 +50,12 @@ sub acl_security_form
 my ($o) = @_;
 acl_security_scope_form($o);
 # VM assignments permit viewing; each additional capability is independent.
-foreach my $grant (qw(power force console terminal password)) {
+my ($first_edit) = Cloudmin::Access::edit_grants();
+foreach my $grant (vm_login_grants()) {
+	if ($grant eq $first_edit) {
+		print ui_table_hr();
+		print ui_table_span(ui_note($text{'acl_edit_note'}));
+		}
 	print ui_table_row($text{'acl_'.$grant},
 			   ui_yesno_radio($grant, ($o->{$grant} || '') eq '1'),
 			   3);
@@ -78,7 +83,7 @@ error($text{'acl_invalid_vm'}) if (grep {
 my %seen;
 $o->{'vms'} = join(' ', grep { !$seen{$_}++ } map { lc } @vms);
 # Save each grant independently; unchecked or omitted fields revoke it.
-foreach my $grant (qw(power force console terminal password)) {
+foreach my $grant (Cloudmin::Access::grants()) {
 	$o->{$grant} = ($in{$grant} || '') eq '1' ? 1 : 0;
 	}
 # Derive noconfig from the role, regardless of any submitted value.

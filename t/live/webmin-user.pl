@@ -132,9 +132,9 @@ elsif (($action || '') eq 'acl') {
 	# Accept only the Cloudmin permission fields used by these tests.
 	my $input = do { local $/; <STDIN> };
 	my $acl = convert_from_json($input);
-	die "Invalid fixture ACL\n" if (ref($acl) ne 'HASH' ||
-					grep {
-			!/\A(?:admin|vms|power|force|console|terminal|password)\z/ } keys %$acl);
+	require "$root/server-manager/lib/Cloudmin/Access.pm";
+	my %allowed = map { $_ => 1 } ('admin', 'vms', Cloudmin::Access::grants());
+	die "Invalid fixture ACL\n" if ref($acl) ne 'HASH' || grep { !$allowed{$_} } keys %$acl;
 	# Match the production editor's rule for access to Webmin
 	# module configuration.
 	$acl->{'noconfig'} = ($acl->{'admin'} || '') eq '1' ? 0 : 1;
