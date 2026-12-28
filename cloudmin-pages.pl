@@ -3193,12 +3193,11 @@ if (can_access('password', $vm->{'uuid'})) {
 		    show_vm_password_reset_form($vm, $token,
 						guest_login_accounts($vm));
 	}
-# Guest key management is available only to host administrators with Pro.
-if (can_access('host') && has_ssh_key_manager()) {
+# Customers can manage guest keys without seeing the host key library.
+if (has_ssh_key_manager() && (can_access('host') || can_access('guest_keys', $vm->{'uuid'}))) {
 	require "$module_root_directory/pro/ssh-pages.pl";
-	# Agent or library errors stay in the SSH tab,
-	# leaving other edits usable.
-	$ssh = eval { show_guest_ssh_page($vm, $in, can_access('manage')
+	# Guest agent or key library errors should leave other edits usable.
+	$ssh = eval { show_guest_ssh_page($vm, $in, can_access('guest_keys', $vm->{'uuid'})
 		? $token
 		: '') };
 	$ssh = ui_alert_box(error_html(error_message($@)), 'warn')

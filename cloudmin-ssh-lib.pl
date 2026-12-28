@@ -45,10 +45,11 @@ if (!has_ssh_key_manager()) {
 return get_ssh_key_manager($provision)->resolve($input);
 }
 
-# guest_ssh_service(id) returns (service, guest) for one UUID. Callers check Pro
-# and either host access or the API account's grant for this guest. Agent
-# commands use a writable adapter and bounded virsh calls. Listings are reads
-# and also run for read-only sessions. Webmin vetoes other commands for them.
+# guest_ssh_service(id) returns (service, guest) for one VM. Callers check
+# Pro and either host access or permission to manage keys on this VM.
+# Guest agent commands need a writable connection even to list keys.
+# The guest agent call and the virsh process have separate timeouts.
+# Webmin blocks changes in read-only sessions.
 sub guest_ssh_service
 {
 my ($id) = @_;
@@ -202,9 +203,8 @@ return $accounts;
 }
 
 # call_ssh_key_api(action, input, [guest_grant]) handles key requests.
-# guest_grant means the caller already checked an API account's grant for this
-# guest. Guest key changes then skip the host check but still need a writable
-# session, a license and a token.
+# With guest_grant, the caller already checked access to this VM. Changes
+# still require a writable session, a license and a token.
 sub call_ssh_key_api
 {
 my ($action, $input, $guest_grant) = @_;

@@ -79,10 +79,10 @@ my ($readonly, $pro) = ( 0, 1 );
 my @logs;
 {
 	no warnings qw(redefine once);
-	# get_ssh_key_manager() keeps host ACL checks and
-	# simulates Pro availability.
+	# Keep the host permission check unless the caller checked VM access.
+	local *main::require_cloudmin_license = sub {};
 	local *main::get_ssh_key_manager = sub {
-		require_access('host');
+		require_access('host') unless $_[0];
 		die "Requires Pro\n" unless $pro;
 		$service;
 		};
@@ -180,6 +180,21 @@ my @logs;
 	   'private-fixture-value', 'explicit authorized download works');
 	unlike(convert_to_json(\@logs, 0, 1), qr/private-fixture-value|public/,
 	       'audit contains no key material');
+	my $uuid = '11111111-2222-3333-4444-555555555555';
+	local %access = ( admin => 0, vms => $uuid, guest_keys => 1 );
+	my %guest = ( id => $uuid, token => 'valid', username => 'admin' );
+	is(call_vm_api(1, 'guest_ssh_keys', { %guest })->{'revision'}, 'revision',
+	   'assigned user can list guest keys');
+	is(call_vm_api(1, 'add_guest_ssh_key', { %guest, public => 'fixture' })->{'added'}, 1,
+	   'assigned user can paste a public key');
+	ok(call_vm_api(1, 'remove_guest_ssh_key', { %input, %guest }),
+	   'assigned user can remove a reviewed guest key');
+	for my $case ([ ssh_keys => {} ], [ add_guest_ssh_key => { key => 'saved' } ],
+		      [ guest_ssh_keys => { id => 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' } ],
+		      [ add_guest_ssh_key => { public => 'fixture', token => 'bad' } ]) {
+		eval { call_vm_api(1, $case->[0], { %guest, %{$case->[1]} }) };
+		like($@, qr/permissions|Bad token/, 'guest key grant is limited to the assigned VM and signed writes');
+		}
 	}
 # Only the missing authorized_keys error becomes an empty inventory, allowing
 # the Pro addition flow to continue. Other failures stay errors.

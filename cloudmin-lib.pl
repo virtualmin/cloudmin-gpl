@@ -218,6 +218,18 @@ if ($action =~ /\A(?:notifications|notification_config|mute_notifications|unmute
 	require "$module_root_directory/cloudmin-notifications-lib.pl";
 	return call_notification_api($action, $input, $owner);
 	}
+# Customers can paste public keys. Choosing a saved key requires
+# separate host or API access.
+if ($action =~ /\A(?:guest_ssh_keys|add_guest_ssh_key|remove_guest_ssh_key)\z/) {
+	my $delegated = !$api_account && !can_access('host');
+	if ($delegated) {
+		require_access('guest_keys', $input->{'id'});
+		die "Access denied by Cloudmin permissions\n"
+			if $action eq 'add_guest_ssh_key' && $input->{'key'};
+		}
+	return call_ssh_key_api($action, $input,
+		$delegated || $grant && $grant->{'scope'} eq 'vm');
+	}
 my $edits;
 my $power =
 	$action =~ /\A(?:start|shutdown|reboot|suspend|resume|reset|force_off|autostart)\z/;
@@ -279,11 +291,9 @@ if (
 	require "$module_root_directory/cloudmin-storage-lib.pl";
 	return call_storage_api($action, $input);
 	}
-# SSH key management has its own Pro gate and token checks.
-if (
-	$action =~ /\A(?:ssh_keys|save_ssh_key|delete_ssh_key|download_ssh_key|guest_ssh_keys|add_guest_ssh_key|remove_guest_ssh_key)\z/) {
-	return call_ssh_key_api($action, $input,
-		$grant && $grant->{'scope'} eq 'vm');
+# The saved key library requires host access.
+if ($action =~ /\A(?:ssh_keys|save_ssh_key|delete_ssh_key|download_ssh_key)\z/) {
+	return call_ssh_key_api($action, $input);
 	}
 my $service = get_vm_service();
 my $jobs = $service->{'jobs'};
