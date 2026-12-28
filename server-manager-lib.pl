@@ -21,19 +21,9 @@ init_config();
 %access = get_module_acl();
 $config{'libvirt_uri'} ||= 'qemu:///system';
 
-# License checks admit new work; workers can still finish accepted jobs.
-require "$module_root_directory/cloudmin-license-lib.pl";
-
-# Load backend functions before the widget builders that display their results.
-require "$module_root_directory/server-manager-lib-funcs.pl";
-require "$module_root_directory/cloudmin-pages.pl";
+require "$module_root_directory/cloudmin-core.pl";
+# Set up output callbacks and the backup SSH directory for this request.
 require "$module_root_directory/cloudmin-print.pl";
-require "$module_root_directory/cloudmin-lib.pl";
-require "$module_root_directory/cloudmin-tab-lib.pl";
+require "$module_root_directory/cloudmin-backups-lib.pl";
 
 1;
-
-# Webmin's scheduler loads this file before calling registered functions.
-# Load backup and notification callbacks for it and interactive requests.
-require "$module_root_directory/cloudmin-backups-lib.pl";
-require "$module_root_directory/cloudmin-notifications-lib.pl";

@@ -53,3 +53,5 @@ statistics_budget=History disk budget in MiB,15,cloudmin_number,statistics_budge
 statistics_uplinks=Host network uplinks,0
 line10=Notifications,11
 notifications_interval=Notification check interval in seconds,15,cloudmin_number,notifications_interval
+line11=Advanced options,11
+preload_mode=Preload libraries at startup,1,2-All libraries,1-Only core,0-No

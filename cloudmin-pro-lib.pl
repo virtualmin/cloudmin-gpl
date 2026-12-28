@@ -1,7 +1,7 @@
 # Shared Pro previews use the same markup and widgets as Virtualmin.
 use strict;
 use warnings;
-our (%config, %text, $module_root_directory);
+our (%config, %in, %text, $module_root_directory);
 
 # show_pro_features() respects the administrator's advertising preference.
 sub show_pro_features
@@ -19,6 +19,15 @@ my ($info, $order) = @_;
 if (($ENV{'SCRIPT_NAME'} || '') =~ m{/config_save\.cgi\z}) {
 	my $ok = eval { require_access('manage'); 1 };
 	error(error_html(error_message($@))) if (!$ok);
+	# Webmin saves radio values without checking the list of choices.
+	if (exists($in{'preload_mode'})) {
+		error($text{'config_preload_error'})
+			unless $in{'preload_mode'} =~ /\A[012]\z/;
+		}
+	else {
+		# Preserve the saved mode when the form omits it.
+		delete($info->{'preload_mode'});
+		}
 	}
 # Keep the preference available while any advertised feature is unavailable.
 return if (

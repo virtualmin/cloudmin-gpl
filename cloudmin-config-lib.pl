@@ -1,7 +1,44 @@
-# Shared display settings for pages and Module Configuration.
+# Shared settings for pages and Module Configuration.
 use strict;
 use warnings;
-our %config;
+our (%config, $module_name);
+
+# update_cloudmin_preloads(mode) returns true if the preload list changed.
+# Mode 0 removes the module's entry. Mode 1 preloads only core libraries.
+# Mode 2 preloads all libraries. Keep other entries in their original order.
+sub update_cloudmin_preloads
+{
+my ($mode) = @_;
+my %files = ( 1 => "$module_name/cloudmin-core.pl",
+	      2 => "$module_name/preload-all.pl" );
+my $file = get_miniserv_config_file();
+foreign_require('webmin', 'webmin-lib.pl');
+return with_data_lock($file, 0, sub {
+	my %server;
+	get_miniserv_config(\%server) || die "Cannot read $file\n";
+	my @keep;
+	my @current;
+	foreach my $entry (webmin::get_preloads(\%server)) {
+		if ($entry->[0] eq $module_name &&
+		    ($entry->[1] eq $files{1} || $entry->[1] eq $files{2})) {
+			push(@current, $entry->[1]);
+			}
+		else {
+			push(@keep, $entry);
+			}
+		}
+	return 0 if join(' ', @current) eq ($files{$mode} // '');
+	push(@keep, [ $module_name, $files{$mode} ]) if $files{$mode};
+	if (@keep) {
+		webmin::save_preloads(\%server, \@keep);
+		}
+	else {
+		delete $server{'preload'};
+		}
+	put_miniserv_config(\%server);
+	return 1;
+	});
+}
 
 # virtualmin_enabled() checks whether new guests may install Virtualmin.
 sub virtualmin_enabled

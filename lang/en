@@ -265,6 +265,7 @@ images_iso_note=Import an installer ISO to install an operating system in a virt
 images_limit_note=Maximum image file size: $1. Imports also require enough free space in temporary storage and the selected storage pool.
 images_space_note=Image size is limited by available space in temporary storage and the selected storage pool.
 config_image_space=Available space
+config_preload_error=Choose which libraries to preload.
 config_image_max_error=Choose available space or enter a positive whole number of GiB within the supported file-size range.
 images_saved=Image Library
 images_saved_none=No images have been added yet.

@@ -1,0 +1,12 @@
+<header>Preload libraries at startup</header>
+
+<p>By default, all libraries load at startup, including those for installed
+Pro features. This can speed up requests but uses more memory. To save
+memory, preload only the core libraries and load the rest as needed.
+With preloading off, all libraries load on demand.</p>
+
+<p>Changing this setting restarts Webmin. Virtual machines and the live
+status service keep running. If you edit preloaded files by hand, restart
+Webmin to apply your changes.</p>
+
+<footer>

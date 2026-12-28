@@ -6,6 +6,12 @@ require 'server-manager-lib.pl';
 # module_uninstall() stops statistics and removes the CLI and cron callbacks.
 sub module_uninstall
 {
+# Remove the collector and scheduled tasks even if the preload update fails.
+eval {
+	local $main::error_must_die = 1;
+	restart_miniserv(1) if update_cloudmin_preloads(0);
+	};
+warn "Cloudmin preload cleanup failed: $@" if $@;
 # Stop the collector before deleting its executable or module state.
 require './cloudmin-statistics-lib.pl';
 install_statistics_service(1);

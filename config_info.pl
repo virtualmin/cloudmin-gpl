@@ -9,6 +9,12 @@ require 'server-manager-lib.pl';
 sub config_post_save
 {
 my ($new, $old) = @_;
+if (exists($in{'preload_mode'})) {
+	my $changed = eval { update_cloudmin_preloads($new->{'preload_mode'}) };
+	error(error_html(error_message($@))) if $@;
+	# A reload leaves the previous libraries in memory.
+	restart_miniserv(1) if $changed;
+	}
 # Use the saved interval even while this request has the old configuration.
 if (exists($in{'notifications_interval'})) {
 	my $ok = eval {

@@ -3,7 +3,7 @@ use strict;
 use warnings;
 use File::Basename ();
 require 'server-manager-lib.pl';
-our ($config_directory, $var_directory, $root_directory,
+our (%config, $config_directory, $var_directory, $root_directory,
      $module_root_directory, $module_name);
 
 # cloudmin_cli_shell_quote(value) quotes configured paths for a POSIX shell.
@@ -90,6 +90,11 @@ require "$module_root_directory/cloudmin-statistics-lib.pl";
 install_statistics_service();
 # Notifications run independently of history and browser sessions.
 ensure_notification_schedule();
+# Upgrades can change preloaded files even when the mode stays the same.
+if ($config{'preload_mode'}) {
+	update_cloudmin_preloads($config{'preload_mode'});
+	restart_miniserv(1, 1);
+	}
 }
 
 1;

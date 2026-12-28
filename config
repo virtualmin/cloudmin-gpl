@@ -44,3 +44,4 @@ statistics_hour_days=365
 statistics_budget=1024
 statistics_uplinks=
 notifications_interval=60
+preload_mode=2
