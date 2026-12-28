@@ -227,6 +227,10 @@ require "$module_root_directory/lib/Cloudmin/CLI.pm";
 		call_vm_api(1, 'create', { token => 'fixture-token', plan => $blocked->{'id'} });
 		ok($saved && !$saved->{'webmin_user'}, 'the same plan still permits creation without a login');
 		$store->update('plan', 'default', [ Cloudmin::Presets::default_id() ]);
+		my $default = $store->get('plan', Cloudmin::Presets::default_id());
+		$default->{webmin_permissions}->{force} = 0;
+		$default->{webmin_permissions}->{edit_memory} = 1;
+		$store->save('plan', $default);
 		eval { call_vm_api(1, 'review', { %fields, webmin_user_password => 'short' }) };
 		like($@, qr/at least 12/, 'review checks the minimum Webmin password length');
 		{
@@ -246,7 +250,10 @@ require "$module_root_directory/lib/Cloudmin/CLI.pm";
 			is(exists($saved->{'webmin_user'}) ? 1 : 0, $enabled,
 			   'the form sends customer credentials only when a login is requested');
 			}
+		$fields{webmin_permissions} = { admin => 1, force => 1 };
 		my $job = call_vm_api(1, 'create', \%fields);
+		is_deeply($saved->{webmin_permissions}, $default->{webmin_permissions},
+			  'an omitted plan uses the host default and ignores submitted grants');
 		is($saved->{'webmin_user'}, 'fixture-customer', 'job stores the new login name');
 		is($saved->{'webmin_user_hash'}, '$6$fixture', 'worker receives only a hash');
 		ok(!exists($fields{'webmin_user_password'}) &&
@@ -288,6 +295,8 @@ require "$module_root_directory/lib/Cloudmin/CLI.pm";
 		my $job = call_vm_api(1, 'create', { %vm, %login,
 			'serial-number' => '123', 'license-key' => 'fixture-key' });
 		is($saved->{'webmin_user'}, 'fixture-client', 'API permission allows a customer login');
+		is_deeply([ @{$saved->{webmin_permissions}}{qw(force edit_memory)} ], [ 0, 1 ],
+			  'the API account plan supplies the permissions stored with the job');
 		is_deeply([ @$saved{qw(virtualmin_serial virtualmin_key)} ],
 			  [ '123', 'fixture-key' ], 'the corrected request supplies the installer license');
 		ok(!exists($job->{'virtualmin_serial'}) && !exists($job->{'virtualmin_key'}),

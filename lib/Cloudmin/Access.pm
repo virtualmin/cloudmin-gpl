@@ -16,6 +16,25 @@ sub grants
 return (qw(power force console terminal password guest_keys), edit_grants());
 }
 
+# login_permissions([saved]) fills in every VM permission. Plans and jobs
+# without saved settings use the built-in defaults. In a saved hash, omitted
+# permissions are off, so an empty hash allows viewing only.
+sub login_permissions
+{
+my ($saved) = @_;
+$saved //= { map { $_ => 1 } qw(power force console terminal password guest_keys edit_description) };
+my %permissions = map { $_ => 0 } grants();
+die "Invalid Webmin login permissions\n" unless ref($saved) eq 'HASH';
+foreach my $grant (keys %$saved) {
+	die "Unknown Webmin login permission\n" unless exists $permissions{$grant};
+	my $value = $saved->{$grant};
+	die "Invalid Webmin login permission for $grant\n"
+		unless defined($value) && !ref($value) && $value =~ /\A[01]\z/;
+	$permissions{$grant} = 0 + $value;
+	}
+return \%permissions;
+}
+
 # new(class, acl, [readonly]) builds the effective permissions. Missing
 # administrator settings preserve access for existing module users. readonly
 # defaults to false; true blocks changes, consoles and terminals.

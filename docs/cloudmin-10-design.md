@@ -203,7 +203,7 @@ Machine templates set defaults for images, storage, networking, guest accounts, 
 
 Customer Webmin logins are disabled by default. Administrators can enable them on the host and choose whether to preselect login creation in the browser. Each login requires a new username and password. Cloudmin creates the login on the host after defining the machine and before starting it. If creation rolls back, Cloudmin removes the login with the machine.
 
-The host and plan must both allow new logins. To add a login to an existing local machine, Cloudmin checks the current permission on the plan used to create it. If creation used no plan, Cloudmin checks the current default plan.
+The host and plan must both allow new logins. Cloudmin saves the plan's default permissions when it queues a machine with a login. A login added later uses the original plan's current defaults. Cloudmin uses the current default plan only if the machine was created without a plan. Changing the defaults leaves existing logins unchanged.
 
 Each customer login grants access to one machine. Cloudmin counts a machine when its UUID and creation job ID match the login's saved permissions. On deletion, Cloudmin removes the login only if it can identify a single dedicated account. It keeps accounts with additional modules, a different assignment or a duplicate login for the same machine.
 
@@ -409,10 +409,16 @@ The virtual machine creation, power-control, offline-management, snapshot, clone
 is versioned, uses JSON and shares its implementation with the CLI. Future operations will follow this pattern. A machine-readable
 schema and generated API documentation are planned.
 
-Module ACLs support host administrators and users assigned to existing virtual machines by
-UUID. Power controls, forced power controls, graphical consoles, SSH terminals
-and guest password resets have separate permissions. Webmin read-only mode
-blocks these actions. Project ownership, quotas and self-service creation remain planned.
+Cloudmin gives host administrators access to all machines and assigns other users to machines by UUID. Administrators can set default permissions per plan and change them for individual logins. Webmin read-only mode blocks changes, consoles and SSH terminals.
+
+By default, customers can use normal power controls. A separate permission, also enabled by default, allows forced power-offs and hard resets. Customers can also open graphical and serial consoles, use SSH terminals, reset guest passwords and edit the machine description. Pro also allows them to manage guest SSH public keys.
+
+By default, customers cannot change the CPU count, adjust memory, grow the system disk, change boot settings or connect and disconnect network interfaces. Administrators can grant each permission separately. Customers cannot raise hardware limits, attach devices, switch networks or change bandwidth limits.
+
+When a customer resizes a machine, Cloudmin checks the current limits of the plan recorded in the creation job. The machine's CPU and memory limits also apply. If the machine has no plan or Cloudmin cannot find the original plan, only an administrator can resize it. Other permitted edits still work.
+
+Project ownership, quotas and self-service creation remain planned.
+
 API credentials must be revocable and limited to individual actions. Secrets
 must stay out of job logs, process arguments and audit records. Selected old
 CLI names may remain as wrappers around the new API.

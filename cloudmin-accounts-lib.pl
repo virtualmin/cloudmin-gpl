@@ -131,14 +131,16 @@ die "This username is already in use by a Webmin or Unix account\n" if acl::get_
 return cloudmin_login_hash($name, $password, 12);
 }
 
-# add_vm_login(uuid, job, name, hash) assigns the same initial permissions
-# during VM creation and later. The caller holds the account lock.
+# add_vm_login(uuid, job, name, hash, [permissions]) grants access to one VM.
+# Older jobs omit permissions and use the built-in defaults.
+# The caller holds the account lock.
 sub add_vm_login
 {
-my ($uuid, $job, $name, $hash) = @_;
+my ($uuid, $job, $name, $hash, $permissions) = @_;
+my $grants = Cloudmin::Access::login_permissions($permissions);
+$grants->{'guest_keys'} = 0 unless has_ssh_key_manager();
 create_cloudmin_login({ name => $name, pass => $hash },
-	{ admin => 0, noconfig => 1, vms => $uuid, login_job => $job,
-	  power => 1, console => 1, force => 0, terminal => 0, password => 0 });
+	{ %$grants, admin => 0, noconfig => 1, vms => $uuid, login_job => $job });
 }
 
 # create_vm_login(request, job) grants access only to the VM just defined.
@@ -152,7 +154,8 @@ lock_cloudmin_accounts(sub {
 	# Another job or Webmin administrator may have taken the name.
 	die "This username is already in use by a Webmin or Unix account\n"
 		if acl::get_user($name) || defined(getpwnam($name));
-	add_vm_login($request->{'uuid'}, $job, $name, $request->{'webmin_user_hash'});
+	add_vm_login($request->{'uuid'}, $job, $name, $request->{'webmin_user_hash'},
+		     $request->{'webmin_permissions'});
 	});
 reload_miniserv();
 plugin_server_event('create_webmin_login', { uuid => $request->{'uuid'}, webmin_user => $name });
@@ -219,12 +222,14 @@ return unless ($config{'libvirt_uri'} || 'qemu:///system') eq 'qemu:///system' &
 	      $job =~ /\A[a-f0-9]{32}\z/;
 my $uuid = $vm->{'uuid'};
 my $user = vm_login_user($uuid, $job);
+my $editor = { job => $job, uuid => $uuid, user => $user };
 if (!$user) {
 	return unless ($config{'webmin_login'} // 0) eq '1';
 	my $plan = vm_creation_plan($uuid, $job, 1);
 	return unless $plan && $plan->{'allow_webmin_login'};
+	$editor->{'webmin_permissions'} = $plan->{'webmin_permissions'};
 	}
-return { job => $job, uuid => $uuid, user => $user };
+return $editor;
 }
 
 # vm_login_scope(editor, [removing]) ties a token to the caller, VM and login.
@@ -338,7 +343,7 @@ my $result = $jobs->lock('create-host', sub {
 		else {
 			$name = $input->{'webmin_user'};
 			my $hash = prepare_vm_login($name, $password);
-			add_vm_login($uuid, $editor->{'job'}, $name, $hash);
+			add_vm_login($uuid, $editor->{'job'}, $name, $hash, $editor->{'webmin_permissions'});
 			$action = 'create';
 			}
 		webmin_log($action.'_webmin_login', 'vm', $uuid,

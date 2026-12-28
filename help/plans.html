@@ -17,9 +17,23 @@ assign it to existing machines.</p>
 permission applies when creating a machine and when adding a login later,
 including through the CLI or API. Disabling it leaves existing logins in place.</p>
 
-<p>New plans inherit the default plan's login permission. Plans saved before
-this permission was introduced allow new logins. Disabling logins on the host
-preserves each plan's setting.</p>
+<p>When you request a machine with a Webmin login, Cloudmin saves the
+plan's default permissions with the request. If you add a login later,
+it receives the plan's defaults at that time. Changing the defaults leaves
+existing logins unchanged.</p>
+
+<p>By default, customers can start, shut down, reboot, pause and resume the
+machine. They can also set it to start at boot, force it off or perform a
+hard reset. They can open graphical and serial consoles, use SSH terminals,
+reset guest passwords and edit the machine description. Pro also lets them
+manage guest SSH public keys.</p>
+
+<p>Permissions to resize the machine, change boot settings and connect or
+disconnect network interfaces are off by default. Customers can still view
+their machine with all permissions disabled.</p>
+
+<p>New plans inherit the default plan's login settings. Copies inherit the
+source plan's settings. Disabling new logins preserves these settings.</p>
 
 <p>Enabled plugins can set additional limits for new machines and clones.
 New plans inherit these settings from the default plan. Disabling a plugin

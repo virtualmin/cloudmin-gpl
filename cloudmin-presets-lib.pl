@@ -43,13 +43,13 @@ my $plan = $request->{'plan'} || $plans->{'default'};
 return (grep { $_->{'id'} eq $plan } @{$plans->{'entries'}})[0];
 }
 
-# creation_presets() keeps plugin data out of VM and clone form defaults.
-# Plugins choose which fields to publish through the plan API.
+# creation_presets() keeps plugin data and login permissions out of the
+# defaults sent to the VM creation and clone forms.
 sub creation_presets
 {
 my $store = get_presets();
 my $plans = $store->list('plan');
-delete $_->{'plugins'} for @{$plans->{'entries'}};
+delete @$_{qw(plugins webmin_permissions)} for @{$plans->{'entries'}};
 return { template => $store->list('template'), plan => $plans };
 }
 
@@ -121,6 +121,13 @@ if ($kind eq 'plan') {
 	# both disabled and unchecked checkboxes.
 	if ($config{'webmin_login'} && $input->{'login_present'}) {
 		$record{'allow_webmin_login'} = $input->{'allow_webmin_login'} // 0;
+		# Keep saved permissions the form omits, such as
+		# Pro SSH key access when editing a plan in GPL.
+		my $permissions = Cloudmin::Access::login_permissions($base->{'webmin_permissions'});
+		foreach my $grant (vm_login_grants()) {
+			$permissions->{$grant} = $input->{"login_$grant"} if exists $input->{"login_$grant"};
+			}
+		$record{'webmin_permissions'} = $permissions;
 		}
 	# Plugins update a copy, never the saved record.
 	$record{'plugins'} = { %{$base->{'plugins'} || {}} };
@@ -476,6 +483,15 @@ if ($kind eq 'plan') {
 		$text{'features_webmin_login'}, $allowed, undef,
 		$disabled || !$config{'webmin_login'}), 2);
 	$page .= ui_hidden_table_end('features');
+	$page .= ui_hidden_table_start($text{'presets_plan_permissions'}, 'width=100%', 2,
+				       'login_permissions', 0);
+	$page .= ui_table_span(ui_note($text{'presets_plan_permissions_note'}));
+	foreach my $grant (vm_login_grants()) {
+		$page .= ui_table_row($text{"acl_$grant"},
+			ui_yesno_radio("login_$grant", $record->{'webmin_permissions'}->{$grant},
+				       1, 0, $disabled || !$config{'webmin_login'}));
+		}
+	$page .= ui_hidden_table_end('login_permissions');
 	$page .= plugin_plan_inputs($record);
 	$page .= ui_hidden('login_present', 1) if $config{'webmin_login'};
 	$page .= ui_hidden('plan_revision', Cloudmin::Presets::plan_revision($record)) if $record->{'id'};
@@ -655,14 +671,12 @@ my $ok = eval {
 				text('presets_copy_name', $record->{'name'});
 			}
 		elsif ($in{'new'} && $kind eq 'plan') {
-			# New plans start with the default plan's resources,
-			# plugin values and login permission. The permission
-			# is copied even while the host disables new logins.
+			# Copy defaults even when new logins are disabled.
 			my $default = $store->get('plan', $store->list('plan')->{'default'});
 			$record->{'cloneof'} = $default->{'id'};
-			$record->{'settings'} = $default->{'settings'};
-			$record->{'allow_webmin_login'} = $default->{'allow_webmin_login'};
-			$record->{'plugins'} = $default->{'plugins'};
+			foreach my $key (qw(settings allow_webmin_login webmin_permissions plugins)) {
+				$record->{$key} = $default->{$key};
+				}
 			}
 		my $section = $in{'new'}
 			? template_section('basic')

@@ -6,6 +6,8 @@ use warnings;
 use Digest::SHA qw(sha256_hex);
 use WebminCore qw(read_file_contents write_file_contents convert_to_json convert_from_json);
 use File::Basename qw(dirname);
+use Cwd ();
+require(Cwd::abs_path(dirname(__FILE__).'/Access.pm'));
 require(dirname(__FILE__).'/VMs.pm');
 
 # new(class, directory => path, access => callback, lock => callback,
@@ -74,8 +76,11 @@ foreach my $entry (@{$data->{'entries'}}) {
 					 $ids{$entry->{'id'}}++);
 	# Saved script sources remain readable when their Pro package is absent.
 	my $clean = $self->validate($kind, $entry, 1);
-	# Plans saved before login support allow new logins when the host does.
-	$entry->{'allow_webmin_login'} = $clean->{'allow_webmin_login'} if $kind eq 'plan';
+	# Older plans use the built-in defaults for missing login settings.
+	if ($kind eq 'plan') {
+		$entry->{'allow_webmin_login'} = $clean->{'allow_webmin_login'};
+		$entry->{'webmin_permissions'} = $clean->{'webmin_permissions'};
+		}
 	# Missing built-in settings retain their shipped values.
 	$entry->{'settings'} =
 		{ %{$bundled{$entry->{'id'}}->{'settings'}},
@@ -314,6 +319,7 @@ if ($kind eq 'plan') {
 	my $login = $record->{'allow_webmin_login'} // 1;
 	die "Invalid Webmin login permission\n" if ref($login) || $login !~ /\A[01]\z/;
 	$clean{'allow_webmin_login'} = 0 + $login;
+	$clean{'webmin_permissions'} = Cloudmin::Access::login_permissions($record->{'webmin_permissions'});
 	# Keep plugin fields outside the resource settings passed to libvirt.
 	# Preserve them when the plugin is disabled or unavailable.
 	if (exists $record->{'plugins'}) {
@@ -407,6 +413,7 @@ sub plan_revision
 {
 my ($plan) = @_;
 my @values = (@$plan{qw(name description allow_webmin_login)},
+	      @{$plan->{'webmin_permissions'}}{Cloudmin::Access::grants()},
 	      @{$plan->{'settings'}}{fields('plan')});
 my @fields = map { defined($_) ? "$_" : '' } @values;
 push(@fields, $plan->{'plugins'}) if $plan->{'plugins'} && keys %{$plan->{'plugins'}};
@@ -618,14 +625,16 @@ sub resolve
 {
 my ($self, $input, $mode, $new_login) = @_;
 my %values;
+my $permissions;
 foreach my $kind (qw(template plan)) {
 	my $id = $input->{$kind} // '';
 	my $check_login = $kind eq 'plan' && $new_login;
 	next if $id eq '' && !$check_login;
-	# Without an explicit plan, apply only the default plan's permission.
+	# With no plan, inherit only the default plan's login settings.
 	my $record = $self->get($kind, $id eq '' ? $self->list($kind)->{'default'} : $id);
 	die "The selected plan does not allow a Webmin login\n"
 		if $check_login && !$record->{'allow_webmin_login'};
+	$permissions = $record->{'webmin_permissions'} if $check_login;
 	next if $id eq '';
 	# The record's settings override the base's. A template can disable
 	# software installation and still inherit the other defaults.
@@ -654,6 +663,8 @@ foreach my $field (qw(before_script after_script)) {
 my $require_fqdn = $values{'require_fqdn'};
 %values = ( %values, %$input );
 $values{'require_fqdn'} = 1 if ($require_fqdn);
+# Only the plan can supply the permissions saved with the creation job.
+$values{'webmin_permissions'} = $permissions if $new_login;
 # An inherited value is in base units, even if a client sent a stray unit field.
 foreach my $field (qw(memory_mib disk_gib)) {
 	delete($values{$field.'_units'}) if (!exists($input->{$field}));

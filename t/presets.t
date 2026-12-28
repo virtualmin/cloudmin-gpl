@@ -11,6 +11,7 @@ $module_root_directory = "$Bin/..";
 $root_directory = $CloudminTest::webmin_root;
 require "$Bin/../cloudmin-pages.pl";
 require "$Bin/../cloudmin-presets-lib.pl";
+require "$Bin/../cloudmin-ssh-lib.pl";
 require "$Bin/../lib/Cloudmin/CLI.pm";
 open(my $lang, '<', "$Bin/../lang/en") or die $!;
 while (<$lang>) { chomp; $text{$1} = $2 if /^([^=]+)=(.*)$/; }
@@ -284,15 +285,35 @@ like($form, qr/name="disk_gib_units"/, 'disk uses a bytebox');
 like($form, qr/name="clone"/, 'copy joins the standard form actions');
 like($form, qr/Allowed virtual machine features/, 'permissions have their own plan section');
 like($form, qr/name="allow_webmin_login"[^>]*disabled/, 'host policy disables the login permission');
+like($form, qr/Default Webmin login permissions.*name="login_power"[^>]*disabled/s,
+     'disabling new logins on the host prevents editing the defaults');
 {
 	local $config{'webmin_login'} = 1;
+	no warnings 'redefine';
+	local *main::has_ssh_key_manager = sub { 0 };
 	my $editor = show_preset_form('plan', $edit, {}, 'token');
+	unlike($editor, qr/name="login_guest_keys"/, 'GPL omits guest SSH key management');
+	like(show_preset_form('plan', $edit, {}, ''), qr/name="login_power"[^>]*disabled/,
+	     'read-only users cannot change the defaults');
 	like($editor, qr/name="allow_webmin_login"[^>]*checked/, 'existing plans allow an enabled feature');
 	my %hidden = $editor =~ /name="(login_present|plan_revision)"[^>]*value="([^"]+)"/g;
 	ok($hidden{'plan_revision'} && $hidden{'login_present'}, 'form tracks plan edits');
+	my %radios = $editor =~ /name="(login_\w+)" value="([01])" checked/g;
+	is_deeply(\%radios, { login_power => 1, login_force => 1, login_console => 1,
+		login_terminal => 1, login_password => 1, login_edit_description => 1,
+		login_edit_cpus => 0, login_edit_memory => 0, login_edit_disk => 0,
+		login_edit_boot => 0, login_edit_link => 0 }, 'plans without saved permissions use the built-in defaults');
 	my %fields = ( id => $id, name => $edit->{'name'}, description => $edit->{'description'},
-		       %{$edit->{'settings'}}, %hidden );
+		       %{$edit->{'settings'}}, %hidden, %radios );
 	my $before = read_file_contents("$dir/plans.json");
+	eval { $store->save('plan', preset_form_record('plan',
+		{ %fields, cpus => 3, login_power => 0, login_edit_link => 'bad' }, $edit)) };
+	like($@, qr/permission for edit_link/, 'the invalid default is identified');
+	is(read_file_contents("$dir/plans.json"), $before, 'an invalid final permission cancels all changes');
+	my $same = preset_form_record('plan', { %fields, allow_webmin_login => 1 }, $edit);
+	is_deeply($store->save('plan', $same)->{webmin_permissions}, $edit->{webmin_permissions},
+		  'saving unchanged controls preserves the hidden Pro grant');
+	$before = read_file_contents("$dir/plans.json");
 	eval { $store->save('plan', preset_form_record('plan',
 		{ %fields, cpus => 3, allow_webmin_login => 'invalid' }, $edit)) };
 	like($@, qr/Invalid Webmin login permission/, 'invalid permission is identified');
@@ -302,11 +323,19 @@ like($form, qr/name="allow_webmin_login"[^>]*disabled/, 'host policy disables th
 	like($@, qr/plan changed/, 'a stale permission edit reports the concurrent resource change');
 	is($store->get('plan', $id)->{'settings'}->{'cpus'}, 3, 'the newer resources survive');
 	$store->save('plan', $edit);
-	my $unchecked = preset_form_record('plan', \%fields, $edit);
+	my $unchecked = preset_form_record('plan', { %fields, login_force => 0, login_edit_disk => 1 }, $edit);
 	$store->save('plan', $unchecked);
 	$store->save('plan', $unchecked);
 	my $updated = $store->get('plan', $id);
 	is($updated->{'allow_webmin_login'}, 0, 'unchecked permission survives repeated saves');
+	is_deeply($updated->{webmin_permissions}, { %{$edit->{webmin_permissions}}, force => 0, edit_disk => 1 },
+		  'changes survive while new logins are disabled on the plan');
+	{
+		local *main::has_ssh_key_manager = sub { 1 };
+		my $pro = show_preset_form('plan', $updated, {}, 'token');
+		like($pro, qr/name="login_guest_keys" value="1" checked/, 'Pro offers the saved key permission');
+		like($pro, qr/name="login_edit_disk" value="1" checked/, 'the saved disk permission reopens checked');
+		}
 	unlike(show_preset_form('plan', $updated, {}, 'token'),
 	       qr/name="allow_webmin_login"[^>]*checked/, 'saved plan reopens with login unchecked');
 	eval { $store->save('plan', preset_form_record('plan',
@@ -341,6 +370,28 @@ like($form, qr/name="allow_webmin_login"[^>]*disabled/, 'host policy disables th
 		preset_page('plan', 'save');
 		my ($new) = grep { $_->{'name'} eq 'New restricted plan' } @{$store->list('plan')->{'entries'}};
 		is($new->{'allow_webmin_login'}, 0, 'a new plan inherits the restriction on new logins');
+		is_deeply($new->{webmin_permissions}, $updated->{webmin_permissions},
+			  'a new plan inherits the selected default even with host logins disabled');
+		# Copy a plan whose permissions differ from the current default.
+		local $config{'webmin_login'} = 1;
+		$new->{webmin_permissions}->{terminal} = 0;
+		$store->save('plan', $new);
+		%main::in = (new => 1, clone => $new->{id});
+		$html = '';
+		{
+			open(local *STDOUT, '>', \$html) or die $!;
+			preset_page('plan', 'edit');
+			}
+		my %copy = $html =~ /type=['"]hidden['"][^>]*name="([^"]+)"[^>]*value="([^"]*)"/g;
+		my %choices = $html =~ /name="(login_\w+)" value="([01])" checked/g;
+		is($choices{login_terminal}, 0, 'the copy offers the source plan permissions');
+		%main::in = (%copy, %choices, %{$new->{settings}}, name => 'Copied plan', login_console => 0);
+		preset_page('plan', 'save');
+		my ($copied) = grep { $_->{name} eq 'Copied plan' } @{$store->list('plan')->{entries}};
+		is_deeply($copied->{webmin_permissions}, { %{$new->{webmin_permissions}}, console => 0 },
+			  'the submitted copy keeps source permissions and accepts edits');
+		is($store->get('plan', $new->{id})->{webmin_permissions}->{console}, 1, 'copy leaves source intact');
+		$store->update('plan', 'delete', [ $copied->{id} ]);
 		$store->update('plan', 'delete', [ $new->{'id'} ]);
 		}
 	}

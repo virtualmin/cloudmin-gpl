@@ -5,11 +5,14 @@ the operating system yourself. Templates supply image, login and network
 settings. Plans set the CPU count, memory and disk size. Review these defaults before
 creating the machine.</p>
 
-<p>If the host and plan allow it, you can create a customer Webmin login with
-either a cloud image or an installer ISO. The customer signs in to Cloudmin on
-this host to view this machine, control its power and open its consoles.
-Cloudmin creates the login before the machine starts. Deleting the machine
-also removes its dedicated login.</p>
+<p>If the host and plan allow new Webmin logins, you can create one for
+the customer with either a cloud image or an installer ISO. Cloudmin creates
+the login on this host before the machine starts. The login gives access
+only to this machine. Deleting the machine removes its dedicated login.</p>
+
+<p>The login receives the permissions set by the plan when you submit
+the request. Later changes to the defaults do not affect the login,
+even if the machine is still being created.</p>
 
 <p>Choose a username that no Webmin or Unix account on this host uses. Start
 with a letter and use up to 64 characters in total. Only lowercase letters

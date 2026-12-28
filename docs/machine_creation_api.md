@@ -263,14 +263,16 @@ use resource and guest settings only from presets you specify. Submit passwords,
 virtual machine names, hostnames and static guest addresses separately. Presets
 do not store passwords, license credentials or individual guest identities.
 
-The plan's `allow_webmin_login` permission controls whether Cloudmin can create a customer Webmin login. Plans saved without this field allow new logins when the host does. If you omit `plan`, local requests check the current default plan's permission without applying its resource settings. Remote requests use the API account's assigned default plan for both.
+The plan's `allow_webmin_login` setting controls whether Cloudmin can create a customer Webmin login. Plans saved without this field allow new logins when the host does.
+
+If you omit `plan`, local requests use only the login settings from the current default plan. Remote requests use the API account's assigned default plan for both login settings and resources.
 
 A request that names a template can omit `pool` and `network`. For each one the
 template leaves on Automatic, Cloudmin prefers the resource named `default` and
 otherwise uses the first available one. A request without a template must
 supply both.
 
-Saving a template section preserves changes to other sections. The plan editor sends a `plan_revision` based on the original name, description, resources, login permission and plugin settings. Repeating an identical save is safe. If another administrator saved different values first, reload the plan before saving again.
+Saving a template section preserves changes to other sections. For plans, `plan_revision` reflects the name, description, resources, login settings and plugin settings at the start of the edit. Repeating an identical save is safe. If another administrator saved different values first, reload the plan before saving again.
 
 Bundled templates include Default Template and four Virtualmin variants:
 GPL and Pro, each with Apache or Nginx. The Virtualmin templates use full
@@ -422,7 +424,9 @@ The host must have `webmin_login=1` and the plan must allow new logins. To inclu
 
 Choose a username that no Webmin or Unix account on this host uses. Use up to 64 characters, starting with a lowercase ASCII letter. The remaining characters can be lowercase ASCII letters, digits, underscores or hyphens. Cloudmin reserves `root`, `admin`, `sysadm` and `webmin`. The password must be at least 12 characters long and meet the host's Webmin password rules. The `review` action checks these values without creating a login.
 
-Cloudmin creates the login after defining the VM and before starting it. The customer can view only that VM. By default, they can start it, shut it down, reboot it, pause it, resume it, set automatic startup and open its graphical and serial consoles. Deleting the VM removes its dedicated login. Creating the login leaves guest credentials and guest Webmin registration unchanged.
+Cloudmin creates the login on the host after defining the VM and before starting it. The customer can access only that VM. Creating the login leaves guest credentials and guest Webmin registration unchanged. Deleting the VM removes its dedicated login.
+
+Cloudmin saves the plan's login permissions with the creation job. Later changes to these defaults leave queued jobs and existing logins unchanged.
 
 Local root requests can also specify `install-source` (`cloud` by default, or `iso`),
 `image` (Image Manager job ID or `catalogue:<id>`), `pool` (pool UUID), `cpus`, `memory`,
@@ -833,6 +837,8 @@ For an existing machine, grant `get_webmin_login` and each permitted action sepa
 If `available` is zero, Cloudmin cannot manage a login for this machine. If it is one and `webmin_user` is absent, you can request a new login. The host and the machine's original plan must allow it. For a machine created without a plan, Cloudmin checks the current default plan.
 
 You can manage the login while the machine is stopped. Disabling new logins still allows password resets and removals. If the login is locked, unlock it before resetting its password. Each successful change returns `action` (`create`, `reset` or `remove`), the VM `id` and `webmin_user`. Guest accounts stay unchanged.
+
+A login added to an existing VM receives the plan's current default permissions. These defaults do not affect the actions a dedicated API account can perform.
 
 When a customer changes the CPU count, memory or system disk size, Cloudmin checks the original plan's current limits. The VM's CPU and memory limits also apply. If the VM was created without a plan or its plan was deleted, only an administrator can resize it.
 

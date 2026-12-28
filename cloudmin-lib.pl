@@ -684,6 +684,8 @@ if ($action eq 'create') {
 			if ($new_login) {
 				$request->{'webmin_user'} = $login;
 				$request->{'webmin_user_hash'} = $login_hash;
+				# Later plan edits must not change this login.
+				$request->{'webmin_permissions'} = $input->{'webmin_permissions'};
 				}
 			# Only root can register the guest in Webmin Servers
 			# Index, even when a template requests registration.

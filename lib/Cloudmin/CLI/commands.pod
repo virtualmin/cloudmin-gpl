@@ -109,7 +109,9 @@ If a login exists, the result includes the customer's username and whether the l
 
 You can add a login to a local machine even when it is stopped. The host and the machine's original plan must allow new logins. For machines created without a plan, Cloudmin checks the current default plan.
 
-Choose a username that no Webmin or Unix account on this host uses. The password must be at least 12 characters long and meet the host's Webmin password rules. The customer can view only this machine, use its normal power controls and open its consoles.
+Choose a username that no Webmin or Unix account on this host uses. The password must be at least 12 characters long and meet the host's Webmin password rules.
+
+The customer can access only this machine. The login receives the plan's current default permissions. Later changes to the defaults leave existing logins unchanged.
 
     cloudmin create-webmin-login --id UUID --webmin-user customer \
         --webmin-password-file /root/webmin-password
@@ -431,11 +433,11 @@ C<--cpus> sets the CPU count. Bare C<--memory> values are MiB, and bare C<--disk
 
 =item Customer access to Cloudmin
 
-Supply both C<--webmin-user> and C<--webmin-password-file> to create a customer Webmin login on this host. Omit both to skip login creation. The host and plan must allow new logins. If you omit C<--plan>, Cloudmin checks the default plan's login permission without applying its resource settings.
+Supply both C<--webmin-user> and C<--webmin-password-file> to create a customer Webmin login on this host. Omit both to skip login creation. The host and plan must allow new logins. If you omit C<--plan>, Cloudmin uses only the login settings from the default plan.
 
 Choose an unused username. The password must be at least 12 characters long and meet the host's Webmin password rules. Use C<--webmin-password-file -> to read the password from a pipe or redirected file. Only one option can read standard input.
 
-The customer can view only this virtual machine, use its normal power controls and open its consoles. The login is separate from the guest account and works with cloud images and installer ISOs. Deleting the machine removes its dedicated login.
+Cloudmin saves the plan's login permissions when you submit the request. The customer can access only this machine. The login is separate from the guest account and works with cloud images and installer ISOs. Deleting the machine removes its dedicated login.
 
 =item Guest access and networking
 

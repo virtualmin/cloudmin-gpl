@@ -22,11 +22,14 @@ Editing or deleting a saved key, or adding one to a guest by ID, needs
 permission to list saved public keys. Listing API accounts lets a script look
 up the ID it needs to edit or delete one.</p>
 
-<p>Creating a virtual machine with a customer Webmin login requires two
-permissions, one to create the machine and one to add the login during
-creation. The customer can view only that machine, use its normal power
-controls and open its consoles. The API account's IP restrictions do not
-apply to the customer.</p>
+<p>To create a machine with a customer Webmin login, the API account needs
+permission to create the machine and a separate permission to add the login
+during creation. The login gives access only to that machine. The API
+account's IP restrictions do not apply to the customer.</p>
+
+<p>The resource plan sets the customer's initial permissions. The creation
+request cannot override them. Changing the plan's defaults leaves existing
+logins unchanged.</p>
 
 <p>For an existing machine, grant permission to read the login details.
 You can then allow the account to create a login, reset its password or

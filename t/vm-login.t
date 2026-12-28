@@ -57,7 +57,8 @@ local *main::foreign_require =
 	local *main::ui_print_header = local *main::ui_print_footer = sub {};
 local *main::is_readonly_mode = sub { $readonly };
 local *main::error = sub { die "$_[0]\n" };
-local *main::has_ssh_key_manager = sub { 0 };
+my $pro = 0;
+local *main::has_ssh_key_manager = sub { $pro };
 local *main::guest_login_accounts = sub { [] };
 local *main::get_miniserv_config = sub { $_[0]->{'session'} = 1 };
 local *main::webmin_log = sub { push(@log, [ @_ ]) };
@@ -90,6 +91,22 @@ local *acl::delete_session_user = sub { push(@signouts, $_[1]) };
 local *acl::check_password_restrictions = sub { return };
 local *acl::generate_random_id = sub { Cloudmin::Images::generate_id() };
 local *acl::encrypt_password = sub { $_[1].'fixture' };
+
+# check_customer_grants(source, [grants]) checks the assigned VM and the
+# complete set of permissions, using the shipped defaults when omitted.
+sub check_customer_grants
+{
+my ($source, $grants) = @_;
+my $policy = Cloudmin::Access->new($policies{$name});
+my @allowed = qw(power force console terminal password);
+push(@allowed, 'guest_keys') if $pro;
+push(@allowed, 'edit_description');
+is_deeply([ grep { $policy->allows($_, $uuid) }
+	    ('view', Cloudmin::Access::grants(), 'manage', 'host') ],
+	  [ 'view', @{$grants || \@allowed} ], "$source applies only the expected grants");
+ok(!$policy->allows('edit', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'),
+   "$source restricts editing to the assigned VM");
+}
 
 # page() opens the real nested tabs, with a separate guest password token.
 sub page
@@ -175,6 +192,7 @@ like(submit($create, \%new), qr/vm_edit_tabs=access&vm_access_tabs=webmin_passwo
      'creation returns to the login tab');
 is($policies{$name}->{'login_job'}, $job, 'new login uses the original VM identity');
 is($policies{$name}->{'vms'}, $uuid, 'new login belongs to this VM only');
+check_customer_grants('GPL editor');
 is(scalar(@{feature_machines({ key => 'webmin_login' }, [ $vm ])}), 1, 'the count includes logins added after VM creation');
 like(submit($create, \%new), qr/expired/, 'a repeated create cannot become a reset');
 is(scalar(keys %users), 1, 'only one login exists');
@@ -186,6 +204,8 @@ for my $lock ('*LK*', '!'.$users{$name}->{'pass'}) {
 	}
 
 # Both administrators opened their form before the first reset.
+$policies{$name}->{'force'} = 0;
+$policies{$name}->{'edit_cpus'} = 1;
 $config{'webmin_login'} = $plan->{'allow_webmin_login'} = 0;
 my $existing = page();
 ok($existing =~ /\Q$name\E.*?Reset Password.*?Remove Webmin Login/s &&
@@ -199,6 +219,8 @@ ok($users{$name}->{'pass'} eq $old, 'invalid reset left the old password in plac
 like(submit($first, { webmin_user_password => $password }), qr/login_saved=reset$/, 'password reset');
 my $changed = $users{$name}->{'pass'};
 ok($changed ne $old, 'new password saved');
+is_deeply([ @{$policies{$name}}{qw(force edit_cpus)} ], [ 0, 1 ],
+	  'a password reset preserves revoked and added permissions');
 is_deeply(\@signouts, [ $name ], 'reset signs out only the customer');
 ok(!exists($main::orig_file_data{"$config_directory/fixture.users"}),
    'creation and reset keep the Webmin user file out of history');
@@ -220,7 +242,11 @@ is_deeply($events[1]->[1], { uuid => $uuid, webmin_user => $name }, 'login event
 is_deeply($log[1]->[3], { name => $vm->{'name'}, username => $name }, 'log omits credentials');
 
 $config{'webmin_login'} = $plan->{'allow_webmin_login'} = 1;
-like(submit(fields(page()), \%new), qr/login_saved=create$/, 'the user can be created again');
+{
+	local $plan->{webmin_permissions} = { console => 1, edit_memory => 1 };
+	like(submit(fields(page()), \%new), qr/login_saved=create$/, 'the user can be created again');
+	}
+check_customer_grants('Replacement login', [qw(console edit_memory)]);
 like(submit($confirm, { confirm => 1 }), qr/expired/, 'an old confirmation cannot remove the replacement');
 ok($users{$name}, 'replacement still exists');
 {
@@ -267,7 +293,9 @@ for my $remote (0, 1) {
 		eval { $request->('create_webmin_login', %create) };
 		like($@, qr/unavailable/, 'save rechecks plan permission');
 		}
+	local $plan->{webmin_permissions} = { terminal => 1, edit_boot => 1, guest_keys => 1 };
 	is($request->('create_webmin_login', %create)->{'webmin_user'}, $name, 'created a login');
+	check_customer_grants($remote ? 'API' : 'CLI', [qw(terminal edit_boot)]);
 	my $original = $users{$name}->{'pass'};
 	eval { $request->('create_webmin_login', %create) };
 	like($@, qr/expired/, 'a repeated creation cannot reset a password');
@@ -310,6 +338,7 @@ for my $remote (0, 1) {
 	}
 # Provisioning uses the same account store as the editor.
 @events = ();
+$pro = 1;
 my $new_login = { uuid => $uuid, webmin_user => $name, webmin_user_hash => '$6$fixture' };
 {
 	local *acl::modify_user = sub {
@@ -330,10 +359,7 @@ ok($root =~ m{^\Q$module_var_directory\E/[^/]+$} && -d $root && !-l $root &&
 opendir(my $dir, $root) or die $!;
 is_deeply([ grep { !/^\.\.?$/ } readdir($dir) ], [], 'the file chooser directory is empty');
 closedir($dir);
-my $access = Cloudmin::Access->new($policies{$name});
-is_deeply([ grep { $access->allows($_, $uuid) }
-	    qw(view power console terminal force password manage host) ],
-	  [ qw(view power console) ], 'customer permissions');
+check_customer_grants('Pro provisioning');
 eval { create_vm_login($new_login, $job) };
 like($@, qr/already in use/, 'worker rejects a username taken while queued');
 remove_vm_login($uuid, 'c' x 32);
@@ -346,4 +372,10 @@ remove_vm_login($uuid, $job);
 ok($users{$name}, 'a replacement login survives cleanup');
 is_deeply([ map { $_->[0] } @events ], [ qw(create_webmin_login remove_webmin_login) ],
 	  'provisioning and cleanup report each successful change once');
+delete $users{$name};
+for my $permissions ({}, { guest_keys => 1, edit_link => 1 }) {
+	create_vm_login({ %$new_login, webmin_permissions => $permissions }, $job);
+	check_customer_grants('Pro provisioning with saved permissions', [grep { $permissions->{$_} } Cloudmin::Access::grants()]);
+	remove_vm_login($uuid, $job);
+	}
 done_testing();
