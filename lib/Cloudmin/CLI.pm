@@ -396,9 +396,9 @@ $add->('modify-system', 'update',
 			      help =>
 				      'JSON array of hardware edits'),
        });
-# Send password changes to the agent without storing them in a job.
+# Send password changes to the guest agent without storing them in a job.
 $add->('passwd-system', 'reset_password',
-       'Changes an existing guest account password through its agent.',
+       'Changes an existing account password through the guest agent.',
        group => 'Virtual machines', select => 'machine', done =>
 								 'Changed password on %s', options => {
 									 user =>

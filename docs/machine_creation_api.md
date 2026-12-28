@@ -80,12 +80,12 @@ Actions:
 | `suspend` | `id` (virtual machine UUID) | Pause a running guest, keeping its memory and devices |
 | `resume` | `id` (virtual machine UUID) | Continue a paused guest |
 | `reset` | `id` (virtual machine UUID), `yes=1` | Reset virtual hardware immediately; unsaved data can be lost |
-| `reset_password` | `id` (virtual machine UUID), `user`, `password` | Set an existing account password on a running guest with a responding agent |
+| `reset_password` | `id` (virtual machine UUID), `user`, `password` | Set an existing account password on a running VM with a responding guest agent |
 | `power_cycle` | `id` (virtual machine UUID) | Job: wait for a clean shutdown, then start with the saved settings; never force power off |
 | `force_off` | `id` (virtual machine UUID), `yes=1` | Immediately power off an active virtual machine, including a paused guest or one stuck shutting down |
 | `autostart` | `id` (virtual machine UUID), `autostart=yes` or `autostart=no` | Save whether a persistent virtual machine starts at host boot |
 | `snapshots` | Optional `id` (virtual machine UUID) | Snapshot history and revision for one virtual machine, or host inventory |
-| `snapshot_create` | `id`, `revision`, `label`, optional `desc`, `mode`, `shutdown`, `restart` | Queued snapshot job; `mode` defaults to `prepared`. `shutdown=1` permits a clean shutdown if the agent is unavailable; `restart=1` starts the virtual machine after success. Explicit `unprepared` remains available to API clients |
+| `snapshot_create` | `id`, `revision`, `label`, optional `desc`, `mode`, `shutdown`, `restart` | Queued snapshot job; `mode` defaults to `prepared`. `shutdown=1` permits a clean shutdown if the guest agent is unavailable. `restart=1` starts the virtual machine after success. Explicit `unprepared` remains available to API clients |
 | `snapshot_restore` | `id`, `revision`, `snapshot`, `yes=1`, optional `shutdown`, `restart` | Queued restore job; a running virtual machine requires `shutdown=1`. It stays stopped unless `restart=1` |
 | `snapshot_delete` | `id`, `revision`, `snapshot`, `yes=1` | Queued deletion; file layers are merged and saved LVM volumes are removed |
 
@@ -211,13 +211,13 @@ API restores still require explicit `restart=1` to start afterward.
 For a running virtual machine, `preparation_available` reports whether the guest-agent probe
 currently succeeds. Creating a prepared snapshot checks again and requires libvirt
 to freeze the filesystems successfully. Shutdown consent never causes downtime
-when the agent is available at submission. A requested shutdown waits up to two
+when the guest agent responds at submission. A requested shutdown waits up to two
 minutes for normal guest shutdown and never forces the virtual machine off. Startup runs only
 after the snapshot operation succeeds; recovery retries a failed startup without
 repeating the disk operation.
 See [snapshot help](../help/snapshots.html) for preparation and restore behavior.
 
-`reset_password` runs synchronously and returns `id`, `name` and `action` after the agent accepts the change. API accounts need the `reset_password` grant and a signed token. The web interface requires the `password` grant or host administrator access. It refuses stopped guests and unavailable agents. Passwords are neither logged nor kept in job records; failed calls do not return raw agent errors. This changes only the guest account password, not SSH authentication settings. Send the password in the POST body or CLI standard input, never in a URL or command argument.
+`reset_password` runs synchronously and returns `id`, `name` and `action` after the guest agent accepts the change. API accounts need the `reset_password` grant and a signed token. The web interface requires the `password` grant or host administrator access. The machine must be running and the guest agent must respond. Cloudmin keeps passwords out of logs and job records. Failed calls omit raw guest agent errors. Changing the guest account password leaves SSH authentication settings unchanged. Send the password in the POST body or CLI standard input, never in a URL or command argument.
 
 Lifecycle actions return `id`, `name` and `action` after libvirt accepts the
 request. Shutdown and reboot finish asynchronously. API accounts need the corresponding action grant and access to the virtual machine.

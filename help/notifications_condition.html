@@ -6,9 +6,10 @@ for the configured duration. Resource collection is required except for host
 filesystem checks. Saving statistics history is optional.</p>
 
 <p>Status conditions detect stopped guests, unavailable guest agents, inactive
-storage pools or a collector that stops providing fresh readings. Agent checks
-apply to running guests and may retry an hour apart. Collector alerts pause
-when collection is deliberately disabled. Job failures skip the duration wait.
+storage pools or a collector that stops providing fresh readings. Cloudmin
+checks the guest agent only while the virtual machine is running. After a
+failed check, Cloudmin may wait an hour before trying again. Collector alerts
+pause when collection is deliberately disabled. Job failures skip the duration wait.
 Planned guest stops and unfinished guest jobs pause guest checks.</p>
 
 <footer>

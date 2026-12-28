@@ -187,7 +187,7 @@ Include an existing C<id> to update a destination. Include optional settings you
 
 Reads a complete rule object from C<--file>, or standard input with C<--file ->. Include C<name>, C<metric> and a C<targets> array of one or more destination IDs. Include an existing C<id> to replace a rule. This cancels its queued deliveries and starts a new check period. Include optional settings you want to keep.
 
-Metrics are C<cpu>, C<memory>, C<filesystem>, C<pool>, C<memory_free>, C<filesystem_free>, C<pool_free>, C<load_1>, C<load_5>, C<load_15>, C<network_receive>, C<network_transmit>, C<disk_read>, C<disk_write>, C<guest_down>, C<guest_agent>, C<pool_inactive>, C<collector_stale> and C<job_failed>. Scope defaults to C<host>. It accepts C<host>, C<guests>, a guest UUID or an array of one or more guest UUIDs. An array checks only those guests, with separate incidents for each. C<guests> includes guests added later. Job failures also accept C<all>. Pool, load and collector-health rules monitor only the host. Guest power and agent conditions require guests.
+Metrics are C<cpu>, C<memory>, C<filesystem>, C<pool>, C<memory_free>, C<filesystem_free>, C<pool_free>, C<load_1>, C<load_5>, C<load_15>, C<network_receive>, C<network_transmit>, C<disk_read>, C<disk_write>, C<guest_down>, C<guest_agent>, C<pool_inactive>, C<collector_stale> and C<job_failed>. Scope defaults to C<host>. It accepts C<host>, C<guests>, a guest UUID or an array of one or more guest UUIDs. An array checks only those guests, with separate incidents for each. C<guests> includes guests added later. Job failures also accept C<all>. Pool, load and collector-health rules monitor only the host. Power and guest agent conditions apply only to virtual machines.
 
 C<threshold> defaults to 90 for usage in percent, 1 for free memory or space in GiB, 1 for host load, and 100 for rates in MiB/s. C<comparison> accepts C<ge> for at or above and C<le> for at or below. Free memory and space rules default to C<le>; other numeric rules default to C<ge>. C<duration> and C<cooldown> default to five minutes. C<reminder> defaults to zero minutes, which disables reminders. Zero duration removes the initial wait but still respects the interval between new alerts.
 
@@ -412,7 +412,7 @@ Changes the login password of an existing account inside the machine selected by
 
 C<--password-file> reads the new password from a regular UTF-8 text file. C<--password-file -> reads it from standard input. One final newline is removed. Keep password files private; the password itself is never a command-line argument or part of the public result.
 
-The command returns after the agent accepts the change. It does not change SSH authentication policy, unlock other login methods or replace authorized SSH keys. For example, changing a password does not enable SSH password login if the guest disables it.
+The command returns after the guest agent accepts the change. It does not change SSH authentication policy, unlock other login methods or replace authorized SSH keys. For example, changing a password does not enable SSH password login if the guest disables it.
 
     cloudmin passwd-system --name guest.example.com --user cloudmin \
         --password-file /root/guest-password
@@ -686,7 +686,7 @@ Cloudmin can show externally created snapshots, but it may not support restoring
 
 Creates a disk restore point for the machine selected by C<--name> or C<--id>. C<--label> is required; C<--desc> adds an optional description. The label describes the restore point, while its generated ID is used for later restore and deletion.
 
-The default C<--mode prepared> uses the guest agent to freeze filesystems briefly when the machine is running. C<--shutdown> permits a clean shutdown when the agent is unavailable. It does not force a shutdown when agent preparation is available. A stopped guest does not need an agent. Add C<--restart> to start the machine after a successful snapshot if it was stopped for the operation.
+The default C<--mode prepared> uses the guest agent to freeze filesystems briefly when the machine is running. C<--shutdown> allows a clean shutdown only if the guest agent is unavailable. If the guest agent responds, the machine stays running. A stopped machine needs no guest agent. Add C<--restart> to start the machine after a successful snapshot if it was stopped for the operation.
 
 C<--mode unprepared> captures a running guest's disks without freezing filesystems. The captured data is crash-consistent: applications may need recovery when it is restored, as they would after a sudden power loss. Neither mode saves running memory or external services. Filesystem freezing does not replace application-specific backup steps.
 
@@ -745,7 +745,7 @@ Creates one complete virtual machine backup per command. Select the machine with
 
 =item Guest preparation and storage
 
-A running guest normally needs a responding agent to freeze filesystems while Cloudmin takes a temporary snapshot. C<--shutdown> instead stops it cleanly for copying and restarts it afterward. A source that was already stopped stays stopped. Temporary file snapshot layers are merged back before completion; temporary LVM snapshots are removed.
+A running VM normally needs a responding guest agent to freeze filesystems while Cloudmin takes a temporary snapshot. C<--shutdown> instead stops it cleanly for copying and restarts it afterward. A source that was already stopped stays stopped. Temporary file snapshot layers are merged back before completion; temporary LVM snapshots are removed.
 
 C<--compression> enables gzip; the default is an uncompressed archive. Allow space for disk copies, archive staging and temporary growth on the source. A filesystem-consistent backup does not coordinate transactions with other machines or replace application-specific backup steps.
 
@@ -1135,7 +1135,7 @@ Lists keys authorized for an existing account. The virtual machine must be runni
 
 =head2 add-system-key
 
-Adds a saved public key with C<--key>, or public keys from C<--public-key-file FILE>, to an existing guest account. Other keys stay unchanged. The virtual machine must be running with an agent that supports SSH key commands. Requires host administrator access.
+Adds a saved public key with C<--key>, or public keys from C<--public-key-file FILE>, to an existing guest account. Other keys stay unchanged. The virtual machine must be running with a guest agent that supports SSH key commands. Requires host administrator access.
 
 This command does not change SSH login settings. The account and SSH server must allow key login before the key can be used.
 
@@ -1145,7 +1145,7 @@ This command does not change SSH login settings. The account and SSH server must
 
 Removes an entry listed by C<list-system-keys>. Use its guest entry ID with C<--key>. Other entries and open sessions stay unchanged. If the same key is authorized elsewhere, it can still be used.
 
-Requires host administrator access and confirmation. The virtual machine must be running with an agent that supports SSH key commands. Cloudmin's managed login key cannot be removed here.
+Requires host administrator access and confirmation. The virtual machine must be running with a guest agent that supports SSH key commands. Cloudmin's managed login key cannot be removed here.
 
     cloudmin remove-system-key --name guest.example.com --user admin \
         --key GUEST_KEY_ID --yes

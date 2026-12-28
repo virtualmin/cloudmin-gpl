@@ -44,7 +44,7 @@ CPU, memory, load, transfer rates, guest status, guest filesystem and storage po
 
 Collector health rules report when no fresh snapshot is available for three collection intervals, followed by the rule's duration. They create one host incident per rule, not one alert per guest. Deliberately disabling collection pauses these rules. Pool inactivity rules use a separate inventory of active and inactive pools, refreshed about once a minute. A failed or stale inventory read cannot establish inactivity.
 
-Guest power rules detect guests that are not running. Agent rules detect an unavailable agent while a guest is running. Retries after failed agent checks can be an hour apart, so detecting recovery can take that long. Results older than 65 minutes pause the rule until another agent check completes.
+Guest power rules detect guests that are not running. Guest agent rules check for a response only while the guest is running. After a failed check, Cloudmin may wait an hour before retrying, which can delay recovery notifications. Results older than 65 minutes pause the rule until the next check completes.
 
 Planned stops made in Cloudmin pause checks until the guest runs again. If the guest is still running when checked after two minutes, checks resume. Reboots allow ten minutes to recover. Unfinished guest jobs, such as backups, snapshots and disk changes, also pause checks. So do failed jobs that still require recovery. Stops made outside Cloudmin may trigger alerts.
 
@@ -201,7 +201,7 @@ Configuration responses replace private Slack, Discord and Teams addresses with 
 
 Pushover and Gotify store their required application token in `secret`. Omitting `secret` keeps it only when the destination type and address are unchanged. These methods reject an empty token or `clear_secret: 1`.
 
-The `scope` sets which machines to monitor and defaults to `host`. It also accepts `guests`, one guest UUID or an array of one or more guest UUIDs. An array monitors only those guests and tracks their problems separately. `guests` includes guests added later. Only job failure rules accept `all`, which covers the host and all guests. Pool, load and collector-health rules require `host`. Guest power and agent rules require guests.
+The `scope` sets which machines to monitor and defaults to `host`. It also accepts `guests`, one guest UUID or an array of one or more guest UUIDs. An array monitors only those guests and tracks their problems separately. `guests` includes guests added later. Only job failure rules accept `all`, which covers the host and all guests. Pool, load and collector-health rules require `host`. Power and guest agent rules apply only to virtual machines.
 
 Generic webhook messages include `version`, `instance`, `id`, `host`, `owner`, `subject`, `label`, `rule`, `name`, `metric`, `threshold`, `comparison`, `unit`, `duration`, `value`, `phase`, `severity` and `created`. The `unit` is `%`, `GiB`, `MiB/s` or empty. The `duration` is the rule's wait in minutes, and is null for job failure and test events. The `phase` is `firing`, `reminder`, `resolved`, `failed` or `test`. Times are Unix timestamps in seconds. Measurements may be null, and so is the `unit` of a test event.
 

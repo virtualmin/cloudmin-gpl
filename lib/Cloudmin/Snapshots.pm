@@ -158,7 +158,7 @@ sub check_agent
 my ($domain) = @_;
 # Use the host's agent timeout; it is shared with status and external clients.
 my $info = eval { $domain->get_guest_info(2, 0) };
-die "QEMU Guest Agent is not responding. Turn on Shut down before taking snapshot, or install and start the agent inside the virtual machine\n"
+die "QEMU Guest Agent is not responding. Allow a clean shutdown before the snapshot, or install and start the guest agent inside the virtual machine\n"
 	if (ref($info) ne 'HASH' || !keys(%$info));
 }
 

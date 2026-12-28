@@ -84,20 +84,20 @@ that libvirt API. Libvirt describes direct guest-agent commands as
 [unsupported](https://wiki.libvirt.org/Qemu_guest_agent.html#usage), because
 changes made behind its back can disrupt its own operations. Cloudmin's identity
 lookup opens only the public identity file in read-only mode and uses
-`guest-file-open`, `guest-file-read` and `guest-file-close`. It attempts to close
-every opened handle even if reading or validation fails; an agent disconnect
-can prevent the close from succeeding.
+`guest-file-open`, `guest-file-read` and `guest-file-close`. Cloudmin tries to
+close every open handle even if reading or validation fails. This can fail
+if the guest agent disconnects.
 
 Each command has a short timeout, reads are limited to 4 KiB,
 and guest identity discovery stops after 15 minutes. Creation checks for `virsh`
 and `timeout` before allocating a guest with software setup. Libvirt reports
-agent failures through stderr and a nonzero exit status. Cloudmin classifies
+guest agent failures through stderr and a nonzero exit status. Cloudmin classifies
 those diagnostics in the C locale. Host command errors and unsupported RPCs
-fail immediately. A disconnected or busy agent, a missing identity file, a read
-handle lost during restart, or pending cloud-init policy changes are retried
-until the discovery deadline. The final attempt reports any remaining file or
-policy error. If the agent is still unavailable, the job reports that it could
-not verify the guest's host key within 15 minutes.
+fail immediately. Cloudmin retries until the deadline if the guest agent is
+disconnected or busy, the identity file is missing, a restart closes the file
+handle or cloud-init has yet to apply policy changes. The final attempt reports
+any remaining file or policy error. If the guest agent is still unavailable,
+the job reports that it could not verify the guest's host key within 15 minutes.
 
 When software setup is selected, cloud-init installs and starts
 `qemu-guest-agent` so Cloudmin can discover guest addresses on bridged networks.
@@ -105,13 +105,13 @@ Configured static addresses are also tried directly, with the same pinned
 host-key check.
 
 Guest preparation enables `guest-file-open`, `guest-file-read` and
-`guest-file-close` in existing agent RPC filters, retaining the other
+`guest-file-close` in existing guest agent RPC filters, retaining the other
 restrictions. It does not enable `guest-exec` or `guest-file-write`. Preparation
-restarts the installed agent service, including SUSE's service names. If it
+restarts the guest agent service using the distribution's service name. If it
 generates a missing RSA host key, it reloads the SSH service before publishing
-that key. The public identity record uses the agent log directory's standard
-SELinux label. Preparation restores that label when SELinux is active; no policy
-booleans or rules are changed.
+that key. The public identity record uses the standard SELinux label for the
+guest agent's log directory. Preparation restores that label when SELinux is
+active without changing policy booleans or rules.
 
 The host monitor and standalone guest helper use Perl. During cloud-init, a shell
 bootstrap installs Perl, Time::HiRes, JSON::PP, HTTP::Tiny, URI and the TLS modules
