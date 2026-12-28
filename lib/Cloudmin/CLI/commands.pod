@@ -255,7 +255,7 @@ You need host and management access. Changes are blocked in read-only mode.
 
 =head2 get-statistics
 
-Shows the last hour of host history. C<--id> selects a VM by UUID. C<--from> and C<--to> set the range using Unix timestamps in seconds, up to 366 days apart. C<--points> sets the maximum number of points, from 60 to 1200. C<--entity> selects a device ID from a previous query.
+Shows the last hour of host history. C<--id> selects a virtual machine by UUID. C<--from> and C<--to> set the range using Unix timestamps in seconds, up to 366 days apart. C<--points> sets the maximum number of points, from 60 to 1200. C<--entity> selects a device ID from a previous query.
 
 Use C<--json> for timestamped readings, units, coverage and events. Missing readings are null. Resolution depends on the requested range and retained history.
 
@@ -598,7 +598,7 @@ Grows an attached disk on the machine selected by C<--name> or C<--id>. C<--targ
 
 Shrinking is not supported. Snapshots, checkpoints, shared storage or unsupported disk types can block growth. File disks can grow through libvirt while the guest runs. LVM and LVM-thin disks require the guest to be shut down first.
 
-The detected disk format must match the format in the VM configuration. This prevents a disk header written by a guest from redirecting growth to a host file.
+The detected disk format must match the format in the virtual machine configuration. This prevents a disk header written by a guest from redirecting growth to a host file.
 
 This changes virtual disk capacity only. Expand partitions, logical volumes and filesystems inside the guest separately. Completed growth cannot be rolled back, including when a later part of a job fails. The command waits for the job by default; C<--no-wait> returns its ID.
 
@@ -745,7 +745,7 @@ Creates one complete virtual machine backup per command. Select the machine with
 
 =item Guest preparation and storage
 
-A running VM normally needs a responding guest agent to freeze filesystems while Cloudmin takes a temporary snapshot. C<--shutdown> instead stops it cleanly for copying and restarts it afterward. A source that was already stopped stays stopped. Temporary file snapshot layers are merged back before completion; temporary LVM snapshots are removed.
+A running virtual machine normally needs a responding guest agent to freeze filesystems while Cloudmin takes a temporary snapshot. C<--shutdown> instead stops it cleanly for copying and restarts it afterward. A source that was already stopped stays stopped. Temporary file snapshot layers are merged back before completion; temporary LVM snapshots are removed.
 
 C<--compression> enables gzip; the default is an uncompressed archive. Allow space for disk copies, archive staging and temporary growth on the source. A filesystem-consistent backup does not coordinate transactions with other machines or replace application-specific backup steps.
 
@@ -1200,7 +1200,7 @@ Local C<create> and C<review> default to C<start=yes> even if the template speci
 
 The raw response is a JSON object with C<version> and C<result> fields. Named commands use C<command>, C<status> and C<data> instead. Raw errors are written to standard error and exit 1. Do not add named-command output flags such as C<--json> or C<--multiline>.
 
-C<options>, C<list>, C<backups>, C<bridges>, C<storage>, C<license> and C<api_accounts> ignore standard input.
+C<options>, C<list>, C<backups>, C<bridges>, C<storage>, C<license>, C<api_accounts> and C<features> ignore standard input.
 
 C<machines> and C<ssh_keys> accept an empty request. By default, they list all visible virtual machines or saved SSH keys. To request one machine, supply its exact name in C<name> or its UUID in C<id>. To request one saved key, supply its ID in C<key>. Saved keys require Cloudmin Pro.
 
