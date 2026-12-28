@@ -65,7 +65,7 @@ my ($session) = @_;
 # Reject missing or oversized session IDs before opening Webmin's database.
 return if (!$session || length($session) > 256);
 # Read the session database directly; the launcher may lack Webmin Users access.
-foreign_require('acl', 'acl-lib.pl');
+foreign_require('acl');
 my %miniserv;
 get_miniserv_config(\%miniserv);
 acl::open_session_db(\%miniserv);

@@ -12,7 +12,7 @@ my ($mode) = @_;
 my %files = ( 1 => "$module_name/cloudmin-core.pl",
 	      2 => "$module_name/preload-all.pl" );
 my $file = get_miniserv_config_file();
-foreign_require('webmin', 'webmin-lib.pl');
+foreign_require('webmin');
 return with_data_lock($file, 0, sub {
 	my %server;
 	get_miniserv_config(\%server) || die "Cannot read $file\n";

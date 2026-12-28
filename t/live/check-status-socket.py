@@ -290,7 +290,7 @@ try:
 }
 use WebminCore;
 init_config();
-foreign_require('systemd', 'systemd-lib.pl');
+foreign_require('systemd');
 my ($ok, $out) = systemd::restart_unit($ARGV[0]);
 die "Cannot restart libvirt: $out" if (!$ok);
 '''

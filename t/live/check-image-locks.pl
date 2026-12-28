@@ -47,7 +47,7 @@ $jobs->{'directory'} = "$tmp/jobs";
 make_path($jobs->{'directory'}, "$tmp/logs", { mode => 0700 });
 
 # Load the filesystem API before overriding Webmin's process-wide log settings.
-foreign_require('mount', 'mount-lib.pl');
+foreign_require('mount');
 
 # Enable real action/file logging only in this process, under its private
 # tempdir. These settings are never written to Webmin's configuration.

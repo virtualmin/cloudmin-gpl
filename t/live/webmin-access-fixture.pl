@@ -22,7 +22,7 @@ $0 = "$root/cloudmin-ui-check.pl";
 }
 use WebminCore;
 init_config();
-foreign_require('servers', 'servers-lib.pl');
+foreign_require('servers');
 my ($action, $user, $id) = @ARGV;
 # Reject arbitrary account names or record paths before touching Servers Index.
 die "Invalid fixture identity\n" unless ($user ||

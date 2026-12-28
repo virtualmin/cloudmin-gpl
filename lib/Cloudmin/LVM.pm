@@ -35,7 +35,7 @@ if ($self->{'creator'}) {
 	}
 else {
 	# Reuse Webmin's allocation options and command error handling.
-	foreign_require('lvm', 'lvm-lib.pl');
+	foreign_require('lvm');
 	$error = foreign_call('lvm', 'create_logical_volume', $settings);
 	}
 die "Cannot create logical volume: $error\n"
@@ -52,7 +52,7 @@ die "LVM changes are disabled in read-only mode\n"
 die "Shrinking logical volumes is not supported\n"
 	if ($bytes <= $record->{'lv_size'});
 # Webmin's resize API takes KiB; round up so it never shortens the request.
-foreign_require('lvm', 'lvm-lib.pl');
+foreign_require('lvm');
 my $error = foreign_call('lvm', 'resize_logical_volume',
 			 { device => $record->{'lv_path'},
 			   size => $record->{'lv_size'} / 1024 },

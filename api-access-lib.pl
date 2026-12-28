@@ -147,7 +147,7 @@ die "API account access denied\n" unless
 	api_acl_enabled(\%acl);
 if ($acl{'api_parent'}) {
 	require "$module_root_directory/api-access-admin-lib.pl";
-	foreign_require('acl', 'acl-lib.pl');
+	foreign_require('acl');
 	my $account = api_account_record(acl::get_user($remote_user));
 	die "API account access denied\n"
 		unless $account && $account->{'enabled'} &&

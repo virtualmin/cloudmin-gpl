@@ -126,7 +126,7 @@ my ($name, $password) = @_;
 die "Webmin login creation is disabled\n" unless ($config{'webmin_login'} // 0) eq '1';
 die "Use up to 64 characters for the username. Start with a lowercase letter and use only a-z, digits, underscores or hyphens. The names root, admin, sysadm and webmin are reserved.\n"
 	unless valid_cloudmin_login($name);
-foreign_require('acl', 'acl-lib.pl');
+foreign_require('acl');
 die "This username is already in use by a Webmin or Unix account\n" if acl::get_user($name) || defined(getpwnam($name));
 return cloudmin_login_hash($name, $password, 12);
 }
@@ -149,7 +149,7 @@ sub create_vm_login
 my ($request, $job) = @_;
 my $name = $request->{'webmin_user'};
 local $main::error_must_die = 1;
-foreign_require('acl', 'acl-lib.pl');
+foreign_require('acl');
 lock_cloudmin_accounts(sub {
 	# Another job or Webmin administrator may have taken the name.
 	die "This username is already in use by a Webmin or Unix account\n"
@@ -187,7 +187,7 @@ my $logins = vm_login_assignments()->{$job}->{$uuid} || return;
 my $login = $logins->[0];
 if (@$logins == 1 && valid_cloudmin_login($login->{'name'}) &&
     ($login->{'admin'} // '') eq '0' && !$login->{'api_id'}) {
-	foreign_require('acl', 'acl-lib.pl');
+	foreign_require('acl');
 	my $user = acl::get_user($login->{'name'});
 	return $user if $user && join(' ', @{$user->{'modules'} || []}) eq $module_name;
 	}
@@ -200,7 +200,7 @@ sub remove_vm_login
 {
 my ($uuid, $job) = @_;
 local $main::error_must_die = 1;
-foreign_require('acl', 'acl-lib.pl');
+foreign_require('acl');
 my $removed = lock_cloudmin_accounts(sub {
 	my $user = vm_login_user($uuid, $job, 1) || return;
 	acl::delete_user($user->{'name'});
@@ -299,7 +299,7 @@ my $result = $jobs->lock('create-host', sub {
 	$jobs->assert_guest_available($uuid);
 	my $vm = get_libvirt()->get_domain($uuid, 1);
 	die "Virtual machine not found\n" unless $vm && $vm->{'uuid'} eq $uuid;
-	foreign_require('acl', 'acl-lib.pl');
+	foreign_require('acl');
 	return lock_cloudmin_accounts(sub {
 		my $editor = vm_login_editor($vm) ||
 			die "Webmin login is unavailable for this virtual machine\n";

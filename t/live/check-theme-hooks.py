@@ -45,7 +45,7 @@ BEGIN {
 }
 use WebminCore;
 init_config();
-foreign_require('lvm', 'lvm-lib.pl');
+foreign_require('lvm');
 foreign_require('server-manager');
 my @guests = server_manager::list_managed_servers();
 my @status = lvm::device_status('/dev/cloudmin-check-none');

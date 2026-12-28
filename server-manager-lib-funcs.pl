@@ -63,7 +63,7 @@ sub get_free_disk_space
 {
 my ($directory) = @_;
 local $main::error_must_die = 1;
-foreign_require('mount', 'mount-lib.pl');
+foreign_require('mount');
 my ($mountpoint, undef, $type) = mount::filesystem_for_dir($directory);
 # Do not mistake an unknown filesystem for unlimited staging space.
 die "Cannot find the image staging filesystem.\n" if (!defined($mountpoint));

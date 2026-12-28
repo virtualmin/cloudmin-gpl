@@ -39,7 +39,7 @@ $0 = "$root/cloudmin-ui-check.pl";
 use WebminCore;
 our $current_theme;
 init_config();
-foreign_require('acl', 'acl-lib.pl');
+foreign_require('acl');
 
 my ($action, $theme, $username, $logging) = @ARGV;
 # Root-only proxy tests use a short-lived session without reading or changing

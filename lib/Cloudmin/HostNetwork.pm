@@ -37,7 +37,7 @@ return bless(\%opts, $class);
 sub backend
 {
 my ($self) = @_;
-foreign_require('net', 'net-lib.pl');
+foreign_require('net');
 no warnings 'once';
 return $net::net_mode;
 }
@@ -477,7 +477,7 @@ return $plan;
 sub unit
 {
 my ($self, $method, @args) = @_;
-foreign_require('systemd', 'systemd-lib.pl');
+foreign_require('systemd');
 no strict 'refs';
 my $function = "systemd::$method";
 my ($ok, $error) = $function->(@args);

@@ -64,7 +64,7 @@ my ($agent_down, @reads);
 	*main::foreign_available = sub { $module_grant };
 	# foreign_check(module) keeps Servers Index installed in every case.
 	*main::foreign_check = sub { 1 };
-	# foreign_require(module, file) uses the in-memory stubs below.
+	# foreign_require(module) uses the in-memory stubs below.
 	*main::foreign_require = sub { };
 	# is_readonly_mode() supplies the current fixture restriction.
 	*main::is_readonly_mode = sub { $readonly };

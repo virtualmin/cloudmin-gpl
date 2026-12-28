@@ -131,7 +131,7 @@ return Cloudmin::VMs->new(jobs => get_vm_jobs(),
 								      $_[1],
 								      1) },
 			  host_memory => sub {
-		foreign_require('proc', 'proc-lib.pl');
+		foreign_require('proc');
 		my (undef, $available) = proc::get_memory_info();
 		return $available * 1024;
 		});
@@ -1035,7 +1035,7 @@ if (defined($password) && length($password)) {
 	die "Enter a password of up to 1024 characters without line breaks\n"
 		if (ref($password) || length($password) > 1024 ||
 		    $password =~ /[\x00\r\n]/);
-	foreign_require('useradmin', 'user-lib.pl');
+	foreign_require('useradmin');
 	my $salt = '$6$rounds=500000$'.
 		   substr(Cloudmin::Images::generate_id(), 0, 16).'$';
 	# JSON decodes Unicode; crypt expects the same UTF-8 bytes as SSH login.

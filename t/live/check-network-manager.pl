@@ -19,7 +19,7 @@ $0 = abs_path("$Bin/../../network-worker.pl");
 }
 require './server-manager-lib.pl';
 require './cloudmin-network-lib.pl';
-foreign_require('net', 'net-lib.pl');
+foreign_require('net');
 die "NetworkManager backend required\n" unless defined(&net::read_nm_config);
 my $root = tempdir('/var/tmp/cloudmin-nm-review.XXXXXX', CLEANUP => 1);
 local $net::nm_conn_dir = $root;

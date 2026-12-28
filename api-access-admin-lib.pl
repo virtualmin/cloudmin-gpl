@@ -9,7 +9,7 @@ require "$module_root_directory/cloudmin-accounts-lib.pl";
 sub api_account_admin
 {
 die "Host administrator access is required\n" unless can_access('manage');
-foreign_require('acl', 'acl-lib.pl');
+foreign_require('acl');
 }
 
 # api_account_record(user) returns only settings safe to display or log.

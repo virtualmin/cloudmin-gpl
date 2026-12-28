@@ -22,7 +22,7 @@ $0 = abs_path("$FindBin::Bin/../../network-worker.pl");
 require './server-manager-lib.pl';
 require './cloudmin-network-lib.pl';
 our $module_root_directory;
-foreign_require('net', 'net-lib.pl');
+foreign_require('net');
 {
 	package net;
 	no warnings 'redefine';

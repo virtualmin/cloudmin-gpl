@@ -19,7 +19,7 @@ $0 = abs_path("$Bin/../../network-worker.pl");
 }
 require './server-manager-lib.pl';
 require './cloudmin-network-lib.pl';
-foreign_require('net', 'net-lib.pl');
+foreign_require('net');
 our $module_root_directory;
 {
 	package net;

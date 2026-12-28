@@ -519,7 +519,7 @@ my ($dir, $label) = @_;
 $label = ui_tag('tt', html_escape($dir)) if (!defined($label));
 # Missing modules, denied access and non-filesystem paths stay plain text.
 return $label if ($dir !~ m{^/} || !foreign_available('filemin'));
-foreign_require('filemin', 'filemin-lib.pl');
+foreign_require('filemin');
 my @allowed = filemin::get_allowed_paths($dir);
 foreach my $root (@allowed) {
 	# Do not link a directory outside the user's File Manager roots.

@@ -16,7 +16,7 @@ return 0
 	if (($remote_user || '') ne 'root' || is_readonly_mode() ||
 	    !can_access('view', $uuid) ||
 	    !foreign_available('servers'));
-foreign_require('servers', 'servers-lib.pl');
+foreign_require('servers');
 # Cloudmin's root-only gate does not replace Servers Index's link permission.
 return $servers::access{'links'} ? 1 : 0;
 }
@@ -32,7 +32,7 @@ require_access($_[0] ? 'recover' : 'manage');
 # Check module access before reading its separate add, edit and link grants.
 die "Webmin Servers Index access is required to register a virtual machine\n"
 	if (!foreign_available('servers'));
-foreign_require('servers', 'servers-lib.pl');
+foreign_require('servers');
 # Saved guest logins need Servers Index add, edit and link permissions.
 die "Permission to add, edit and connect to Webmin servers is required\n"
 	if (!$servers::access{'edit'} || !$servers::access{'add'} ||
@@ -46,7 +46,7 @@ sub vm_webmin_server
 my ($uuid, $job) = @_;
 # An uninstalled module has no registration to find or remove.
 return if (!foreign_check('servers'));
-foreign_require('servers', 'servers-lib.pl');
+foreign_require('servers');
 my ($server) = grep { ($_->{'cloudmin_uuid'} || '') eq ($uuid || '') &&
 	(!defined($job) ||
 	 ($_->{'cloudmin_job'} ||
