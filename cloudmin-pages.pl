@@ -3101,7 +3101,8 @@ my $body = ui_tag('div',
 			  : text('vm_pending_many', $count)),
 			 { 'data-pending-title' => '' }).
 		  ui_tag('div', $rows, { class => 'vm-pending-changes' }).
-		  ui_tag('p', html_escape($text{'vm_pending_explain'}),
+		  ui_tag('p', html_escape(can_access('manage')
+			  ? $text{'vm_pending_explain'} : $text{'vm_pending_restart'}),
 			 { class => 'vm-pending-explain' }),
 		  { class => 'vm-pending-content' });
 # Let the standard warning alert supply colors; this page owns its inner layout.

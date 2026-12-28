@@ -1014,6 +1014,7 @@ vm_pending_badge=Power cycle pending
 vm_pending_one=Saved. 1 change is waiting for a power cycle
 vm_pending_many=Saved. $1 changes are waiting for a power cycle
 vm_pending_explain=Rebooting inside the guest will not apply these changes. Shut down the virtual machine and start it again, or use Power cycle now. This waits up to two minutes for a clean shutdown and never forces power off.
+vm_pending_restart=These changes take effect after a full shutdown and start. Rebooting inside the guest will not apply them.
 vm_network_changed=The network changed. Shut down and start the virtual machine to refresh its network settings, or renew its DHCP lease inside the guest. Update any static addresses and routes to match the new network.
 vm_control_power_cycle=Power cycle now
 vm_control_power_cycle_button=Power Cycle Now

@@ -731,6 +731,8 @@ is($unverified->{'checksum'}, 'Not verified',
 		$changed_details =~ /(<button\b[^>]*value="power_cycle"[^>]*>)/;
 	unlike($cycle, qr/\bhidden(?:\s|>)/,
 	       'saved changes expose power cycle in the menu');
+	like($changed_details, qr/\Q$text{'vm_pending_explain'}\E/,
+	     'administrators see how the power cycle works');
 	my $confirmation =
 		show_vm_force_off_form({ %$running, name => 'guest<one>' },
 				       'fixture-token');
@@ -1740,6 +1742,10 @@ unlike($pending_row->[1], qr/<a[^>]*\shidden(?:\s|>)/,
 	       qr/machine_form|edit_machine|storage|networks|images|snapshots|jobs|remote_access|console|terminal|webminlog/,
 	       'operator navigation hides ungranted and host tools');
 	my $details = show_vm_details($vm, 'token');
+	like($details, qr/\Q$text{'vm_pending_restart'}\E/,
+	     'customers see when pending changes apply');
+	unlike($details, qr/\Q$text{'vm_pending_explain'}\E/,
+	       'customers see no instructions for an action only administrators can take');
 	like($details, qr/value="reboot"/,
 	     'ordinary power controls are visible');
 	unlike($details,
