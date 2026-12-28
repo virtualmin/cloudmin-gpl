@@ -163,6 +163,15 @@ for my $case ( [ { cpus => 0 }, qr/CPU.*1 to 1024/ ],
 	like($@, $case->[1],
 	     'plan validation uses a visible label and allocation units');
 	}
+for my $field (qw(cpus memory_mib disk_gib)) {
+	my %settings = %{$plan->{'settings'}};
+	delete $settings{$field};
+	for my $value ('missing', 'blank') {
+		$settings{$field} = '' if $value eq 'blank';
+		eval { $store->save('plan', { name => 'Incomplete', settings => \%settings }) };
+		like($@, qr/must be a whole number/, "rejects a $value $field limit");
+		}
+	}
 # Form parsing uses translated labels for invalid values and unit selections.
 for my $case ( [ memory_mib => 'bad', qr/positive number for Memory/ ],
 	       [ disk_gib => 'bad', qr/positive number for Disk size/ ],

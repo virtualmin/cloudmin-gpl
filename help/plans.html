@@ -4,6 +4,15 @@
 can override these values when creating a virtual machine. Changing a plan
 does not resize existing machines.</p>
 
+<p>Administrators can grant separate permissions to change the CPU count,
+adjust memory or grow the system disk. When a customer saves a change,
+Cloudmin checks the current limits of the plan used to create the machine.
+The machine's CPU and memory limits also apply.</p>
+
+<p>If the machine was created without a plan or its plan was deleted,
+only an administrator can resize it. Changing the default plan does not
+assign it to existing machines.</p>
+
 <p>The host and the plan must both allow new customer Webmin logins. This
 permission applies when creating a machine and when adding a login later,
 including through the CLI or API. Disabling it leaves existing logins in place.</p>

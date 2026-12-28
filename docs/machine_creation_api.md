@@ -834,6 +834,8 @@ If `available` is zero, Cloudmin cannot manage a login for this machine. If it i
 
 You can manage the login while the machine is stopped. Disabling new logins still allows password resets and removals. If the login is locked, unlock it before resetting its password. Each successful change returns `action` (`create`, `reset` or `remove`), the VM `id` and `webmin_user`. Guest accounts stay unchanged.
 
+When a customer changes the CPU count, memory or system disk size, Cloudmin checks the original plan's current limits. The VM's CPU and memory limits also apply. If the VM was created without a plan or its plan was deleted, only an administrator can resize it.
+
 For `create_api_account` and `modify_api_account`, use `ip-mode` with `ips` for address rules. Use `default-template` and `default-plan` for the creation defaults. The response fields are `ip_mode`, `template` and `plan`.
 
 Host-wide grants require `vms=*`. For example, `storage` lists host storage,

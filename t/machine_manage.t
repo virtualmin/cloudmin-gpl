@@ -2775,4 +2775,144 @@ foreach my $case (
 	is($settings->{'memory_limit_mib'}, 1229,
 	   'maximum memory rounds to nearest MiB');
 	}
+# Submit a customer edit through the form parser and controller, then
+# run the queued job against a simulated hypervisor.
+{
+	our ($module_root_directory, $module_var_directory, $remote_user, %access);
+	local $module_root_directory = "$Bin/..";
+	local $module_var_directory = $root;
+	local $remote_user = 'customer';
+	require "$Bin/../cloudmin-lib.pl";
+	require "$Bin/../cloudmin-pages.pl";
+	my ($manager, $adapter, $journal, $domain) = fixture();
+	my $images = Cloudmin::Images->new(directory => "$root/edits",
+		lock_file => sub { 1 }, unlock_file => sub {});
+	my $plans = Cloudmin::Presets->new(directory => $root, access => sub {},
+		lock => sub { 1 }, unlock => sub {}, log => sub {});
+	local *main::get_vm_jobs = sub { $journal };
+	local *main::get_image_jobs = sub { $images };
+	local *main::get_vm_service = sub { +{ jobs => $journal, images => $images } };
+	local *main::get_libvirt = sub { $adapter };
+	local *main::get_presets = sub { $plans };
+	local *main::is_readonly_mode = sub { 0 };
+	local *main::require_cloudmin_license = sub {};
+	# Hold the job until both submissions have been checked.
+	local *Cloudmin::Jobs::spawn = sub {};
+	my $creation = 'c' x 32;
+	my $plan = $plans->save('plan', { name => 'Customer', settings =>
+		{ cpus => 2, memory_mib => 1024, disk_gib => 2 } });
+	$journal->submit($creation, 'admin', 'vm:fixture', { uuid => $uuid,
+		name => 'fixture', plan => $plan->{'id'} });
+	$journal->update($creation, sub { $_[0]->{'state'} = 'complete' });
+	# Give the VM higher CPU and memory limits than its plan allows.
+	$domain->{'xml'} =~ s{<vcpu>1</vcpu>}{<vcpu current="1">4</vcpu>};
+	$domain->{'xml'} =~ s{<memory unit="MiB">512</memory>}{<memory unit="MiB">2048</memory><currentMemory unit="MiB">512</currentMemory>};
+	$domain->{'xml'} =~ s{<devices>}{<metadata><vm xmlns="urn:cloudmin:vm:1"><job>$creation</job></vm></metadata><devices>};
+	my $file = "cloudmin-fixture-system-$creation.qcow2";
+	my $pool = $adapter->{'pool'}->{'volumes'};
+	$pool->{$file} = delete $pool->{'root.qcow2'};
+	$pool->{$file}->{'name'} = $file;
+	$domain->{'xml'} =~ s/root\.qcow2/$file/;
+	my $before = $domain->{'xml'};
+	local %access = ( admin => 0, vms => $uuid,
+			  map { $_ => 1 } Cloudmin::Access::edit_grants() );
+	my $settings = call_vm_api(1, 'settings', { id => $uuid });
+	my $limits = $settings->{'edit_limits'};
+	is($limits->{'cpus'}, 2, 'the plan limits CPU count below the hardware maximum');
+	is($limits->{'memory_mib'}, 1024, 'the plan caps memory');
+	is($limits->{'disk'}->{'target'}, 'vda', 'the original system disk can grow');
+	unlike(WebminCore::convert_to_json($settings), qr{/fixture/|fixture-private|br-test|attachable_volumes},
+	       'customers receive no host storage or network choices');
+	my %form = ( id => $uuid, revision => $settings->{'revision'},
+		     token => $images->form_token($remote_user) );
+	my %disk = ( disk_0_target => 'vda', disk_0_size => 2, disk_0_size_units => 1024**3 );
+	my %link = ( nic_0_mac => '52:54:00:11:22:33', nic_0_link_present => 1 );
+	my $save = sub { call_vm_api(1, 'update', parse_vm_edit_form({ %form, @_ })) };
+	for my $case (
+		[ { cpus => 3 }, qr/1 to 2/ ],
+		[ { memory_mib => 1.1, memory_mib_units => 1024**3 }, qr/1024 MiB/ ],
+		[ { %disk, disk_0_size => 3 }, qr/resource plan/ ],
+		[ { %disk, disk_0_target => 'vdb' }, qr/permissions/ ],
+		[ { %disk, disk_0_detach => 1 }, qr/permissions/ ],
+		[ { %link, nic_0_network => 'bridge:br-test' }, qr/permissions/ ],
+		[ { %link, nic_0_inbound_kib => 0 }, qr/permissions/ ],
+		[ { %link, nic_0_remove => 1 }, qr/permissions/ ],
+		[ { add_disk_size => 1 }, qr/permissions/ ],
+		[ { enable_live => 1 }, qr/permissions/ ],
+		[ { cpu_limit => 4 }, qr/permissions/ ],
+		[ { memory_limit_mib => 4096 }, qr/permissions/ ],
+		[ { plan => Cloudmin::Presets::default_id() }, qr/permissions/ ],
+		[ { token => $images->form_token('admin') }, qr/expired/ ],
+		[ { id => 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' }, qr/permissions/ ]) {
+		eval { $save->(description => 'must not change', %{$case->[0]}) };
+		like($@, $case->[1], 'invalid edit rejects the entire submission');
+		}
+	for my $case ([ edit_cpus => { cpus => 2 } ], [ edit_memory => { memory_mib => 768 } ],
+		      [ edit_disk => \%disk ], [ edit_description => { description => 'test' } ],
+		      [ edit_link => \%link ], [ edit_boot => { bootmenu => 1 } ]) {
+		local $access{$case->[0]} = 0;
+		eval { $save->(%{$case->[1]}) };
+		like($@, qr/permissions/, "save rechecks $case->[0]");
+		}
+	$plan->{'settings'}->{'cpus'} = 1;
+	$plans->save('plan', $plan);
+	eval { $save->(cpus => 2) };
+	like($@, qr/1 to 1/, 'a plan reduction takes effect before the form is saved');
+	$plan->{'settings'} = { cpus => 6, memory_mib => 3072, disk_gib => 2 };
+	$plans->save('plan', $plan);
+	my $larger = call_vm_api(1, 'settings', { id => $uuid })->{'edit_limits'};
+	is_deeply([ @$larger{qw(cpus memory_mib)} ], [ 4, 2048 ],
+		  'a larger plan cannot raise the hardware maximums');
+	eval { $save->(cpus => 5) };
+	like($@, qr/1 to 4/, 'CPU count stays within available slots');
+	eval { $save->(memory_mib => 2049) };
+	like($@, qr/2048 MiB/, 'memory cannot exceed the configured maximum');
+	$plan->{'settings'}->{'cpus'} = 2;
+	$plan->{'settings'}->{'memory_mib'} = 1024;
+	$plans->save('plan', $plan);
+	is($domain->{'xml'}, $before, 'failed submissions preserve the definition');
+	is(scalar @{$journal->list($remote_user)}, 0, 'no rejected request queued a job');
+	my %update = ( cpus => 2, memory_mib => 1, memory_mib_units => 1024**3,
+		       description => 'my VM', boot => 'disk:vda', bootmenu_present => 1,
+		       bootmenu => 1, %disk, %link );
+	my $job = $save->(%update);
+	is($save->(%update)->{'id'}, $job->{'id'}, 'retry reuses the accepted job');
+	eval { $save->(token => $images->form_token($remote_user), cpus => 1) };
+	ok($@, 'an overlapping edit cannot overwrite a queued one');
+	my %status = ( id => $uuid, job => $job->{'id'} );
+	is(call_vm_api(1, 'status', \%status)->{'state'}, 'queued', 'customer can follow the save');
+	{
+		local $remote_user = 'another-customer';
+		eval { call_vm_api(1, 'status', \%status) };
+		like($@, qr/Job not found/, 'other users assigned to this VM cannot inspect the save');
+	}
+	ok($manager->run($job->{'id'}), 'customer edit worker completes');
+	is(call_vm_api(1, 'status', \%status)->{'state'}, 'complete', 'completed status available');
+	my $current = $manager->settings($uuid);
+	is_deeply([ @$current{qw(cpus memory_mib cpu_limit memory_limit_mib description bootmenu)} ],
+		  [ 2, 1024, 4, 2048, 'my VM', 1 ], 'allocations and guest settings saved within unchanged maximums');
+	is($current->{'interfaces'}->[0]->{'link'}, 'down', 'the existing cable was disconnected');
+	is($current->{'interfaces'}->[0]->{'source'}, 'default', 'the network was preserved');
+	is($pool->{$file}->{'capacity'}, 2 * 1024**3, 'the system disk grew to the plan limit');
+	is($save->(%update)->{'id'}, $job->{'id'}, 'retry after success does not resize twice');
+	eval { $save->(token => $images->form_token($remote_user), cpus => 1) };
+	like($@, qr/configuration changed/, 'stale revision cannot overwrite the saved settings');
+	$plan->{'settings'} = { cpus => 1, memory_mib => 512, disk_gib => 1 };
+	$plans->save('plan', $plan);
+	my $renamed = $save->(revision => $current->{'revision'}, token => $images->form_token($remote_user),
+			       description => 'After plan reduction', cpus => '', memory_mib => '');
+	ok($manager->run($renamed->{'id'}), 'reduced limits still allow a description edit');
+	$current = $manager->settings($uuid);
+	is_deeply([ @$current{qw(cpus memory_mib description)} ], [ 2, 1024, 'After plan reduction' ],
+		  'leaving over-limit allocations blank preserves their saved values');
+	$journal->update($creation, sub { delete $_[0]->{'request'}->{'plan'} });
+	my $unplanned = call_vm_api(1, 'settings', { id => $uuid });
+	ok($unplanned->{'edit_limits'}->{'no_plan'}, 'a VM without a plan does not inherit the default plan');
+	eval { $save->(revision => $current->{'revision'}, token => $images->form_token($remote_user), cpus => 1) };
+	like($@, qr/permissions/, 'resource edits require a verified plan');
+	my $description = $save->(revision => $current->{'revision'}, token => $images->form_token($remote_user),
+				   description => 'No plan');
+	ok($manager->run($description->{'id'}), 'a VM without a plan still permits independent edits');
+	is($manager->settings($uuid)->{'description'}, 'No plan', 'the permitted description was saved');
+}
 done_testing();

@@ -35,11 +35,13 @@ return Cloudmin::Snapshots->new(jobs => get_vm_jobs(),
 				adapter => sub { get_libvirt(!is_readonly_mode()) });
 }
 
-# get_vm_manager() Shares the creation journal and inventory with VM management.
+# get_vm_manager([grants]) limits customers to fields they can edit.
 sub get_vm_manager
 {
+my ($grants) = @_;
 return Cloudmin::VMManage->new(jobs => get_vm_jobs(),
 			       images => get_image_jobs(),
+			       edit_grants => $grants, plan => \&vm_creation_plan,
 			       adapter => sub { get_libvirt(1) });
 }
 
@@ -216,7 +218,7 @@ if ($action =~ /\A(?:notifications|notification_config|mute_notifications|unmute
 	require "$module_root_directory/cloudmin-notifications-lib.pl";
 	return call_notification_api($action, $input, $owner);
 	}
-# Delegate only the listed power actions; a token never substitutes for a grant.
+my $edits;
 my $power =
 	$action =~ /\A(?:start|shutdown|reboot|suspend|resume|reset|force_off|autostart)\z/;
 # Power and password changes each need their own grant and exact VM assignment.
@@ -232,7 +234,13 @@ if ($power || $action eq 'reset_password') {
 elsif ($action eq 'options' && !can_access('host')) {
 	return { permissions => access_policy()->{'grants'} };
 	}
-# Ordinary Webmin users still need their host grant for the remaining actions.
+# Customers can edit assigned VMs and track only their own updates.
+elsif (!$api_account && $action =~ /\A(?:settings|update|status)\z/ &&
+       !can_access('host')) {
+	require_access('edit', $input->{'id'});
+	$edits = access_policy()->{'grants'};
+	$job_owner = $owner;
+	}
 elsif (!$api_account) {
 	require_access('host');
 	}
@@ -305,7 +313,7 @@ if ($action eq 'snapshots') {
 	}
 if ($action eq 'settings') {
 	# The editor receives saved settings, never the private libvirt XML.
-	my $settings = get_vm_manager()->settings($input->{'id'});
+	my $settings = get_vm_manager($edits)->settings($input->{'id'});
 	# The full record also lists other host disks and networks for the
 	# editor. API accounts get only this VM's settings.
 	return $settings unless $api_account;
@@ -321,6 +329,9 @@ if ($action eq 'options') {
 if ($action eq 'status') {
 	my $job = $jobs->get($input->{'job'}, $job_owner) ||
 		  die "Job not found\n";
+	die "Job not found\n" if $edits &&
+		(($job->{'request'}->{'operation'} // '') ne 'update' ||
+		 $job->{'request'}->{'uuid'} ne lc($input->{'id'}));
 	return get_public_vm_job($job);
 	}
 if ($action eq 'list') {
@@ -332,12 +343,12 @@ if ($action eq 'list') {
 # Every remaining action may change guest state or retain credentials.
 die "Virtual machine changes are disabled in read-only mode\n"
 	if (is_readonly_mode());
-# Power and password changes were checked above. Existing jobs can still be
-# cancelled or recovered. For new work, API accounts have already passed the
-# action check, so only the license check remains here.
+# Power and password checks ran earlier. Job recovery and cancellation
+# must still work after the license expires. For other actions, check
+# the license here if the API or customer permission check already passed.
 if (!$power && $action ne 'reset_password' &&
     $action !~ /\A(?:cancel|cancel_cleanup|recover|discard)\z/) {
-	$api_account ? require_cloudmin_license() : require_access('manage');
+	($api_account || $edits) ? require_cloudmin_license() : require_access('manage');
 	}
 $service->{'images'}->check_token($owner, $input->{'token'});
 # Keep a reviewed bridge conversion isolated from newly submitted VM changes.
@@ -403,7 +414,7 @@ if ($action =~ /\A(?:snapshot_create|snapshot_restore|snapshot_delete|power_cycl
 			}
 		my $manager = $action =~ /\Asnapshot_/
 			? get_snapshot_manager()
-			: get_vm_manager();
+			: get_vm_manager($edits);
 		$jobs->assert_guest_available($input->{'id'} ||
 					      '');
 		# The delete grant applies only to VMs created by this account.
@@ -1115,7 +1126,7 @@ while (1) {
 		if (time() >= $deadline);
 	select(undef, undef, undef, 0.25);
 	my $current = eval { call_vm_api(1, 'status',
-					 { job => $job->{'id'} }); };
+					 { job => $job->{'id'}, id => $job->{'uuid'} }); };
 	if ($current) {
 		# A successful status read resets the transient failure count.
 		$job = $current;

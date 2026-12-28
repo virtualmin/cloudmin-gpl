@@ -7,7 +7,7 @@ require "$module_root_directory/lib/Cloudmin/Presets.pm";
 
 # get_presets([provision]) opens preset storage with Webmin's access, locking
 # and audit helpers. With provision set, reads skip the host access check. The
-# caller has already checked an API account's grant or administrator access.
+# caller has already checked the permission for the requested operation.
 sub get_presets
 {
 my ($provision) = @_;
@@ -26,6 +26,21 @@ return Cloudmin::Presets->new(directory => $module_config_directory,
 			      template_users => \&get_template_users,
 	# log(action, type, id, details) uses Webmin's normal audit trail.
 			      log => sub { webmin_log(@_); });
+}
+
+# vm_creation_plan(uuid, job, [use_default]) looks up the VM's original plan.
+# Only a new login can use the default, and only if no plan was selected.
+sub vm_creation_plan
+{
+my ($uuid, $id, $use_default) = @_;
+return unless ($id // '') =~ /\A[a-f0-9]{32}\z/;
+my $job = get_vm_jobs()->get($id) || return;
+my $request = $job->{'request'};
+return unless ($request->{'uuid'} // '') eq $uuid;
+return unless $request->{'plan'} || $use_default;
+my $plans = get_presets(1)->list('plan');
+my $plan = $request->{'plan'} || $plans->{'default'};
+return (grep { $_->{'id'} eq $plan } @{$plans->{'entries'}})[0];
 }
 
 # creation_presets() keeps plugin data out of VM and clone form defaults.
@@ -328,7 +343,7 @@ if ($kind eq 'plan' || $section->[0] eq 'basic') {
 					 $disabled));
 	}
 if ($kind eq 'plan') {
-	# Plans set initial resources without limiting later edits.
+	# Plan allocations also limit customer edits.
 	$page .= ui_table_row($text{'vm_cpus'},
 			      ui_tag('input', '', { type => 'number',
 						    name => 'cpus',

@@ -149,6 +149,11 @@ for my $flag (\$config{'webmin_login'}, \$plan->{'allow_webmin_login'}) {
 {
 	local $request->{'plan'} = '';
 	ok(page() !~ /Webmin password/, 'an omitted plan uses the default plan permission');
+	local $default->{'allow_webmin_login'} = 1;
+	like(page(), qr/Webmin password/, 'the default plan can allow a login');
+	$request->{'plan'} = 'f' x 32;
+	unlike(page(), qr/Webmin password/, 'deleting the original plan does not switch the VM to the default plan');
+	like(submit($create, \%new), qr/unavailable/, 'a deleted plan also blocks login creation on save');
 }
 $busy = 1;
 like(submit($create, \%new), qr/VM busy/, 'pending VM changes block creation');

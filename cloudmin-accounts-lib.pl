@@ -221,14 +221,7 @@ my $uuid = $vm->{'uuid'};
 my $user = vm_login_user($uuid, $job);
 if (!$user) {
 	return unless ($config{'webmin_login'} // 0) eq '1';
-	my $creation = get_vm_jobs()->get($job) || return;
-	my $request = $creation->{'request'};
-	return unless ($request->{'uuid'} // '') eq $uuid;
-	# A VM created without a plan uses the current default plan's
-	# permission.
-	my $plans = get_presets(1)->list('plan');
-	my $id = $request->{'plan'} || $plans->{'default'};
-	my ($plan) = grep { $_->{'id'} eq $id } @{$plans->{'entries'}};
+	my $plan = vm_creation_plan($uuid, $job, 1);
 	return unless $plan && $plan->{'allow_webmin_login'};
 	}
 return { job => $job, uuid => $uuid, user => $user };

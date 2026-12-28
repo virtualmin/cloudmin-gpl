@@ -4,6 +4,7 @@ package Cloudmin::VMManage;
 use strict;
 use warnings;
 use Digest::SHA qw(sha256_hex);
+use List::Util qw(min);
 use File::Basename qw(dirname);
 use Cwd qw(abs_path);
 use WebminCore qw(convert_to_json);
@@ -12,8 +13,10 @@ require(dirname(__FILE__).'/Images.pm');
 require(dirname(__FILE__).'/VMs.pm');
 require(dirname(__FILE__).'/VMHotplug.pm');
 
-# new(class, jobs => store, images => store, adapter => factory) Opens libvirt
-# connections in the process that performs each operation.
+# new(class, jobs => store, images => store, adapter => factory,
+#     [edit_grants => grants, plan => callback]) sets up the VM manager.
+# Each process opens its own libvirt connection. For customer resizes,
+# plan(uuid, job) returns the original plan with its current limits.
 sub new
 {
 my ($class, %options) = @_;
@@ -234,6 +237,82 @@ return [ (map { {
 	  @{$adapter->list_host_bridges($networks)}) ];
 }
 
+# edit_limits(self, adapter, domain, doc, saved) limits customer edits.
+# Look up the plan and system disk from the saved VM definition so the
+# customer cannot choose a different plan or disk.
+sub edit_limits
+{
+my ($self, $adapter, $domain, $doc, $saved) = @_;
+my $grants = $self->{'edit_grants'};
+my %limits;
+$limits{$_} = 1 for grep { $grants->{'edit_'.$_} } qw(description boot link);
+return \%limits unless grep { $grants->{$_} } qw(edit_cpus edit_memory edit_disk);
+my $xml = $doc->toString();
+my $job = Cloudmin::Libvirt::extract_metadata($xml)->{'job'};
+my $plan = $self->{'plan'}->($domain->get_uuid_string(), $job);
+return { %limits, no_plan => 1 } unless $plan;
+my $max = $plan->{'settings'};
+if ($grants->{'edit_cpus'} || $grants->{'edit_memory'}) {
+	my $locks = resource_locks($doc);
+	my $caps = $adapter->get_host_capabilities();
+	# A larger plan cannot raise the administrator's hardware maximums.
+	$limits{'cpus'} = min($max->{'cpus'}, $caps->{'cpus'}, $saved->{'cpu_limit'})
+		if $grants->{'edit_cpus'} && !$locks->{'cpus'};
+	$limits{'memory_mib'} = min($max->{'memory_mib'}, $saved->{'memory_limit_mib'},
+				    int($caps->{'memory_kib'} / 1024) - 256)
+		if $grants->{'edit_memory'} && !$locks->{'memory_mib'};
+	}
+if ($grants->{'edit_disk'}) {
+	# The plan covers only the system disk. Do not guess from device order.
+	my @system = grep { $_->{'role'} eq 'system' && !$_->{'readonly'} &&
+			    $_->{'device'} eq 'disk' } Cloudmin::Libvirt::extract_disks($xml);
+	if (@system == 1) {
+		my $target = $system[0]->{'target'};
+		# Missing storage must not block unrelated edits.
+		my $v = eval { $self->volume_for($adapter, disk_node($doc, $target)) };
+		$limits{'disk'} = { target => $target, capacity => $v->{'capacity'},
+				    max_bytes => $max->{'disk_gib'} * 1024**3 }
+			if $v && $v->{'format'} =~ /\A(?:raw|qcow2)\z/;
+		}
+	}
+return \%limits;
+}
+
+# customer_update(input, limits, saved) checks which fields a customer can
+# change. Blank or omitted CPU and memory fields keep their saved values.
+# prepare() checks disk and network changes separately.
+sub customer_update
+{
+my ($in, $limits, $saved) = @_;
+my $denied = "Access denied by Cloudmin permissions\n";
+die $denied if grep { exists $in->{$_} }
+	qw(cpu_limit memory_limit_mib enable_live plan);
+my %values = map { $_ => $saved->{$_} } qw(cpus memory_mib);
+if (exists $in->{'cpus'}) {
+	die $denied unless $limits->{'cpus'};
+	my $cpus = text($in, 'cpus');
+	die "Enter a whole CPU count from 1 to $limits->{cpus}\n"
+		unless $cpus eq '' || ($cpus =~ /\A[1-9][0-9]{0,4}\z/ && $cpus <= $limits->{'cpus'});
+	$values{'cpus'} = $cpus if length $cpus;
+	}
+if (exists $in->{'memory_mib'}) {
+	die $denied unless $limits->{'memory_mib'};
+	if (length text($in, 'memory_mib')) {
+		my $memory = Cloudmin::VMs::memory_mib($in, 'memory_mib', 'memory');
+		die "Memory cannot exceed $limits->{memory_mib} MiB\n"
+			if $memory > $limits->{'memory_mib'};
+		$values{'memory_mib'} = $memory;
+		}
+	}
+foreach my $field (qw(description boot bootmenu)) {
+	next unless exists $in->{$field};
+	die $denied unless $limits->{$field eq 'bootmenu' ? 'boot' : $field};
+	$values{$field} = $in->{$field};
+	}
+$values{'changes'} = $in->{'changes'} if exists $in->{'changes'};
+return \%values;
+}
+
 # settings(self, id) Supplies editable values and choices without
 # exposing XML or passwords.
 sub settings
@@ -241,9 +320,39 @@ sub settings
 my ($self, $id) = @_;
 local $self->{'storage_cache'} = { };
 my ($adapter, $domain, $doc, $revision) = $self->get_guest($id);
-my ($pools, $volumes) = $self->storage($adapter);
 my $xml = $doc->toString();
 my @disks = Cloudmin::Libvirt::extract_disks($xml);
+my @interfaces = Cloudmin::Libvirt::extract_interfaces($xml);
+# XML defaults are a connected link and unlimited traffic in each direction.
+foreach my $interface (@interfaces) {
+	my $node = hotplug_device($doc, 'interface', $interface->{'mac'});
+	$interface->{'link'} = $node->findvalue('link/@state') || 'up';
+	$interface->{$_.'_kib'} =
+		0 + ($node->findvalue('bandwidth/'.$_.'/@average') || 0)
+		foreach qw(inbound outbound);
+	}
+my $live = $domain->is_active()
+	? Cloudmin::Libvirt::parse_xml_document(
+		$domain->get_xml_description(0))
+	: undef;
+my $saved = resource_values($doc);
+my $running = $live ? resource_values($live) : undef;
+my %common = (
+	id => $id, uuid => $id, name => $domain->get_name(),
+	revision => $revision, active => $live ? 1 : 0,
+	state => Cloudmin::Libvirt::domain_state_name(($domain->get_state())[0]),
+	pending => $live ? $adapter->pending_domain_settings($domain, $running, $saved) : {},
+	description => $doc->findvalue('/domain/description'),
+	map { $_ => $saved->{$_} } qw(cpus memory_mib bootmenu) );
+if ($self->{'edit_grants'}) {
+	# Omit host storage paths, available volumes and network choices.
+	my $limits = $self->edit_limits($adapter, $domain, $doc, $saved);
+	return { %common, edit_limits => $limits,
+		 disks => [ map { +{ target => $_->{'target'}, role => $_->{'role'} } } @disks ],
+		 interfaces => [ map { +{ mac => $_->{'mac'}, link => $_->{'link'},
+					   type => $_->{'type'} } } @interfaces ] };
+	}
+my ($pools, $volumes) = $self->storage($adapter);
 my $refs = Cloudmin::Images::volume_references($adapter->connect());
 my @imports = @{$self->{'images'}->list()};
 # Keep immutable image files out of the writable attachment
@@ -268,11 +377,6 @@ foreach my $image (@imports) {
 		       pool_name => $volume->{'pool_name'} });
 		}
 	}
-# Keep empty-drive labels honest when external tools changed only live media.
-my $live = $domain->is_active()
-	? Cloudmin::Libvirt::parse_xml_document(
-		$domain->get_xml_description(0))
-	: undef;
 my @attachable = grep { $_->{'format'} =~ /\A(?:raw|qcow2)\z/ &&
 	!$image_files{$_->{'identity'}} &&
 	!Cloudmin::Images::volume_use($refs,
@@ -303,49 +407,15 @@ foreach my $disk (@disks) {
 							$disk->{'target'})));
 		}
 	}
-# The form edits the saved allocation, falling back to its maximum if omitted.
-my ($memory) = $doc->findnodes('/domain/currentMemory');
-($memory) = $doc->findnodes('/domain/memory') if (!$memory);
-my %units = ( b => 1, bytes => 1, KiB => 1024, k => 1024,
-	      MiB => 1024**2, M => 1024**2, GiB => 1024**3, G => 1024**3 );
-my $unit = $memory->getAttribute('unit') || 'KiB';
-die "Unsupported memory unit\n" if (!$units{$unit});
-# Show the same CPU limit that submission validation enforces.
 my $caps = $adapter->get_host_capabilities();
-my @interfaces = Cloudmin::Libvirt::extract_interfaces($xml);
-# XML defaults are a connected link and unlimited traffic in each direction.
-foreach my $interface (@interfaces) {
-	my $node = hotplug_device($doc, 'interface', $interface->{'mac'});
-	$interface->{'link'} = $node->findvalue('link/@state') || 'up';
-	$interface->{$_.'_kib'} =
-		0 + ($node->findvalue('bandwidth/'.$_.'/@average') || 0)
-		foreach qw(inbound outbound);
-	}
-my ($running, %pending);
-if ($live) {
-	# Compare hardware with its saved settings without exposing domain XML.
-	$running = resource_values($live);
-	my $saved = resource_values($doc);
-	%pending =
-		%{$adapter->pending_domain_settings($domain, $running, $saved)};
-	}
 return {
-	id => $id, uuid => $id, name => $domain->get_name(),
-	revision => $revision, active => $domain->is_active() ? 1 : 0,
-	state =>
-		Cloudmin::Libvirt::domain_state_name(($domain->get_state())[0]),
-	cpus =>
-		0 + ($doc->findvalue('/domain/vcpu/@current') ||
-		     $doc->findvalue('/domain/vcpu')),
+	%common,
 	max_cpus => $caps->{'cpus'},
 	max_memory_mib => int($caps->{'memory_kib'} / 1024) - 256,
-	cpu_limit => 0 + $doc->findvalue('/domain/vcpu'),
-	memory_limit_mib => memory_kib($doc, 'memory') / 1024,
+	cpu_limit => $saved->{'cpu_limit'}, memory_limit_mib => $saved->{'memory_limit_mib'},
 	live_limits => live_limits($domain, $doc),
 	resource_locks => resource_locks($doc),
-	running => $running, pending => \%pending,
-	memory_mib => $memory->textContent() * $units{$unit} / 1024**2,
-	description => $doc->findvalue('/domain/description'),
+	running => $running,
 	history_revision => (delete_history($domain))[1],
 	disks => \@disks, interfaces => \@interfaces,
 	delete_force_blocked => !delete_can_force($domain,
@@ -353,10 +423,7 @@ return {
 			!$_->{'imported'} } @disks ]) ? 1 : 0,
 	pools => $pools, volumes => $volumes, attachable_volumes =>
 						      \@attachable,
-	images => \@images, networks => networks($adapter),
-	bootmenu => $doc->findvalue('/domain/os/bootmenu/@enable') eq 'yes'
-		? 1
-		: 0 };
+	images => \@images, networks => networks($adapter) };
 }
 
 # resource_locks(doc) Identifies fields tied to settings this
@@ -822,6 +889,8 @@ my ($self, $action, $in, $job_id) = @_;
 # Nested edits share one inventory only during this read-only validation pass.
 local $self->{'storage_cache'} = $self->{'storage_cache'} || { };
 my ($adapter, $domain, $doc, $revision) = $self->get_guest($in->{'id'});
+die "Access denied by Cloudmin permissions\n"
+	if $self->{'edit_grants'} && $action ne 'update';
 require_editable($domain);
 if ($action eq 'power_cycle') {
 	# Power cycling applies the latest saved definition,
@@ -836,6 +905,12 @@ if ($action eq 'power_cycle') {
 my $before = $doc->toString();
 die "The virtual machine configuration changed; reload the page\n"
 	if (text($in, 'revision') ne $revision);
+my $limits;
+if ($self->{'edit_grants'}) {
+	my $saved = resource_values($doc);
+	$limits = $self->edit_limits($adapter, $domain, $doc, $saved);
+	$in = customer_update($in, $limits, $saved);
+	}
 my @changes;
 if ($action eq 'update' && exists($in->{'changes'})) {
 	# Validate every edit against one private XML
@@ -847,6 +922,15 @@ if ($action eq 'update' && exists($in->{'changes'})) {
 	foreach my $change (@$changes) {
 		die "Invalid hardware change\n" if (ref($change) ne 'HASH');
 		my $operation = text($change, 'action');
+		if ($limits) {
+			# Allow only system disk growth and link changes.
+			die "Access denied by Cloudmin permissions\n" unless
+				($operation eq 'grow_disk' && $limits->{'disk'} &&
+				 text($change, 'target') eq $limits->{'disk'}->{'target'}) ||
+				($operation eq 'update_interface' && $limits->{'link'} &&
+				 exists $change->{'link'} && !length(text($change, 'network')) &&
+				 !exists $change->{'inbound_kib'} && !exists $change->{'outbound_kib'});
+			}
 		die "Invalid hardware action\n" if ($operation !~
 						    /\A(?:grow_disk|detach_disk|attach_disk|add_disk|
 			add_interface|update_interface|remove_interface|change_media)\z/x);
@@ -875,9 +959,9 @@ if ($action eq 'update' && exists($in->{'changes'})) {
 		elsif ($operation eq 'update_interface') {
 			# Preserve source options on interfaces whose
 			# network did not change.
-			my ($nic) = grep { lc($_->findvalue('mac/@address')) eq
-				lc(text($change, 'mac')) }
-				    $doc->findnodes('/domain/devices/interface');
+			my $nic = hotplug_device($doc, 'interface', lc(text($change, 'mac')));
+			next if $limits && $nic &&
+				text($change, 'link') eq ($nic->findvalue('link/@state') || 'up');
 			my ($network) =
 				grep { $_->{'key'} eq text($change, 'network') }
 				@{networks($adapter)};
@@ -899,6 +983,10 @@ if ($action eq 'update' && exists($in->{'changes'})) {
 		my $step = $self->prepare_change($operation, $change, $step_id,
 						 $adapter, $domain, $doc,
 						 $revision);
+		# Check the size after storage rounds it up.
+		die "The system disk size exceeds the resource plan\n"
+			if $limits && $operation eq 'grow_disk' &&
+			   $step->{'bytes'} > $limits->{'disk'}->{'max_bytes'};
 		# Aliases in different pools must not select
 		# the same file twice.
 		my $volume = $step->{'attach_volume'} || $step->{'volume'};
@@ -1033,7 +1121,8 @@ if ($action eq 'update') {
 			     ? 1
 			     : 0);
 	die "Invalid boot menu setting\n" if ($menu !~ /\A[01]\z/);
-	set_text($os, 'bootmenu', '', { enable => $menu ? 'yes' : 'no' });
+	set_text($os, 'bootmenu', '', { enable => $menu ? 'yes' : 'no' })
+		if !$self->{'edit_grants'} || exists $in->{'bootmenu'};
 	if (text($in, 'enable_live', 0)) {
 		# Existing guests gain ports and a CD drive only
 		# during an offline edit.

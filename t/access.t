@@ -135,4 +135,16 @@ is_deeply(call_vm_api(1, 'options', { }), { permissions => {
 	password => 0, guest_keys => 0, (map { $_ => 0 } Cloudmin::Access::edit_grants()) } },
 	  'operator options contain no host resources');
 
+%access = ( admin => 0, vms => $one, map { $_ => 1 } Cloudmin::Access::edit_grants() );
+for my $action (qw(delete delete_disk add_disk grow_disk update_interface create snapshot_create
+		   reset_password start list cancel recover)) {
+	eval { call_vm_api(1, $action, { id => $one }) };
+	like($@, qr/permissions/, "editing a VM does not authorize standalone $action");
+	}
+for my $action (qw(settings update status)) {
+	eval { call_vm_api(1, $action, { id => $other }) };
+	like($@, qr/permissions/, "$action requires an assigned VM");
+	}
+is($calls, 0, 'unauthorized actions never reach the VM service');
+
 done_testing();
