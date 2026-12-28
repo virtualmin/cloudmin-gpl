@@ -182,13 +182,15 @@ $add->('modify-feature', 'modify_feature', 'Changes a feature or plugin on this 
 $add->('list-feature-systems', 'feature_machines', 'Lists machines using a feature or plugin.',
        group => 'Features and plugins', options => { feature => $feature },
        list => { key => 'name', columns => [ qw(id name state) ] });
-$add->('get-plan-features', 'plan_features', 'Shows the Webmin login permission and plugin fields for a plan.',
+$add->('get-plan-features', 'plan_features', 'Shows Webmin login defaults and plugin fields for a plan.',
        group => 'Features and plugins', options => { plan => $plan });
-$add->('modify-plan-features', 'modify_plan_features', 'Changes the Webmin login permission or plugin fields for a plan.',
+$add->('modify-plan-features', 'modify_plan_features', 'Changes Webmin login defaults or plugin fields for a plan.',
        group => 'Features and plugins', prepare => 'plan_features', prepare_fields => [ 'plan' ],
        options => { plan => $plan,
 	       'plugin-field' => option('s@', metavar => 'module:field=value',
 		       help => 'Set a plugin field. Repeat for more fields'),
+	       'webmin-permission' => option('s@', metavar => 'name=yes|no',
+		       help => 'Set a permission for new Webmin logins. Repeat for more permissions'),
 	       'webmin-login' => option('s', %toggle,
 	       field => 'allow_webmin_login', help => 'Allow new customer Webmin logins') });
 
@@ -1145,9 +1147,9 @@ usage_error('Use --ssh-key or --ssh-keys-file, not both')
 	if (exists($values{'ssh-key'}) && exists($values{'ssh-keys-file'}));
 usage_error('Specify --enabled, --default or both')
 	if $command->{name} eq 'modify-feature' && !exists($values{enabled}) && !exists($values{default});
-usage_error('Specify --webmin-login or --plugin-field')
+usage_error('Specify --webmin-login, --webmin-permission or --plugin-field')
 	if $command->{name} eq 'modify-plan-features' && !exists($values{'webmin-login'}) &&
-	   !exists($values{'plugin-field'});
+	   !exists($values{'webmin-permission'}) && !exists($values{'plugin-field'});
 # Apply defaults only to omitted options, preserving explicit --no- switches.
 foreach my $name (keys %$options) {
 	$values{$name} = $options->{$name}->{default}
@@ -1728,7 +1730,8 @@ return $$value ? 'Yes' : 'No' if (ref($value) eq 'SCALAR');
 return $value
 	? 'Yes'
 	: 'No'
-	if ($key eq 'available' && ($parent || '') =~ /\A(?:collector|get_webmin_login)\z/ &&
+	if ((($parent // '') eq 'webmin_permissions' ||
+	     $key eq 'available' && ($parent || '') =~ /\A(?:collector|get_webmin_login)\z/) &&
 	    $value =~ /\A[01]\z/);
 # Known numeric flag fields use the same human-readable boolean labels.
 return $value
@@ -1781,7 +1784,8 @@ foreach my $key (sort keys %$data) {
 	# Login commands fetch the signed revision before each change.
 	next if $key eq 'revision' && ($parent // '') eq 'get_webmin_login';
 	my $value = $data->{$key};
-	my $label = label($key);
+	# Preserve permission IDs for reuse with --webmin-permission.
+	my $label = ($parent // '') eq 'webmin_permissions' ? $key : label($key);
 	# Nested objects retain their hierarchy under the field label.
 	if (ref($value) eq 'HASH') {
 		$text .= "$indent$label:\n".

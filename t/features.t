@@ -319,6 +319,49 @@ for my $remote (0, 1) {
 	my $id = Cloudmin::Presets::default_id();
 	my $plan = $request->('plan_features', plan => $id);
 	my %plan = ( token => 'fixture', plan => $id, revision => $plan->{'revision'} );
+	if (!$remote) {
+		# Direct Perl calls skip the public API's list conversion.
+		for my $field (qw(webmin_permission plugin_field)) {
+			eval { call_vm_api(1, 'modify_plan_features', { %plan, $field => 'bad' }) };
+			like($@, qr/Expected a list/, "direct calls require a list for $field");
+			}
+		}
+	my $single = $request->('modify_plan_features', %plan, 'webmin-permission' => 'force=no');
+	is_deeply($single->{webmin_permissions}, { %{$plan->{webmin_permissions}}, force => 0 },
+		  'a single permission string changes only that permission');
+	my $restored = $request->('modify_plan_features', %plan, revision => $single->{revision},
+		'webmin-permission' => 'force=yes');
+	is_deeply($restored, $plan, 'a second single permission restores the plan');
+	eval { $request->('modify_plan_features', %plan, 'webmin-login' => 'no',
+		'webmin-permission' => { force => 'no' }) };
+	like($@, qr/Invalid webmin-permission/, 'a malformed permission list names the field');
+	is_deeply($request->('plan_features', plan => $id), $plan, 'malformed input leaves the plan intact');
+	{
+		local *main::has_ssh_key_manager = sub { 0 };
+		my $original = $request->('plan_features', plan => $id);
+		ok(!exists($original->{webmin_permissions}->{guest_keys}), 'GPL omits the Pro key grant');
+		for my $bad ('admin=yes', 'guest_keys=yes', 'edit_link=bad', 'console=no', 'force') {
+			eval { $request->('modify_plan_features', %plan, 'webmin-login' => 'no',
+				'webmin-permission' => [ 'console=no', $bad ]) };
+			like($@, qr/Webmin permission/, "invalid or duplicate permission rejected: $bad");
+			}
+		is_deeply($request->('plan_features', plan => $id), $original, 'an invalid final permission cancels all changes');
+		}
+	{
+		local *main::has_ssh_key_manager = sub { 1 };
+		my $original = $request->('plan_features', plan => $id)->{webmin_permissions};
+		my %inverse = map { $_ => 1 - $original->{$_} } Cloudmin::Access::grants();
+		my @changes = map { "$_=".($inverse{$_} ? 'yes' : 'no') } keys %inverse;
+		my $changed = $request->('modify_plan_features', %plan, 'webmin-permission' => \@changes);
+		is_deeply($changed->{webmin_permissions}, \%inverse, 'all login defaults can be changed together');
+		is_deeply($request->('modify_plan_features', %plan, 'webmin-permission' => \@changes),
+			  $changed, 'a repeated grant update preserves the result');
+		eval { $request->('modify_plan_features', %plan, 'webmin-login' => 'no') };
+		like($@, qr/plan changed/, 'a stale plan edit cannot overwrite changed defaults');
+		my $restored = $request->('modify_plan_features', %plan, revision => $changed->{revision},
+			'webmin-permission' => [ map { "$_=".($original->{$_} ? 'yes' : 'no') } keys %inverse ]);
+		is($restored->{revision}, $plan->{revision}, 'restoring all grants restores the original revision');
+		}
 	is($plan->{plugin_fields}->[0]->{module}, 'sample', 'the plan publishes the module ID');
 	my $limit = $remote ? 5 : 4;
 	my %edit = (%plan, 'plugin-field' => "sample:max=$limit");
@@ -353,6 +396,9 @@ for my $remote (0, 1) {
 	eval { $request->('modify_plan_features', %plan, revision => $changed->{'revision'},
 		'webmin-login' => 0) };
 	like($@, qr/disabled/, 'disabling host logins blocks API changes to the plan permission');
+	eval { $request->('modify_plan_features', %plan, revision => $changed->{revision},
+		'webmin-permission' => 'force=no') };
+	like($@, qr/disabled/, 'disabled host logins preserve the default grants');
 	}
 
 # A plan form needs both callbacks. Published fields can be read-only.
@@ -434,8 +480,8 @@ for my $remote (0, 1) {
 	local *PluginService::options = local *PluginService::choices = sub { +{} };
 	for my $action (qw(options clone_options)) {
 		my $choices = call_vm_api(1, $action, {});
-		ok(!grep({ exists $_->{plugins} } @{$choices->{presets}->{plan}->{entries}}),
-		   "$action omits private plugin settings");
+		ok(!grep({ exists $_->{plugins} || exists $_->{webmin_permissions} } @{$choices->{presets}->{plan}->{entries}}),
+		   "$action omits plugin settings and login defaults");
 		}
 	local *PluginService::prepare = sub {
 		my ($self, $input) = @_;

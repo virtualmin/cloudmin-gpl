@@ -85,16 +85,20 @@ Use an ID from C<list-features>. Results include stopped machines and remain ava
 
 =head2 get-plan-features
 
-Pass the plan ID or name to C<--plan>. The result shows whether the plan allows new Webmin logins and lists the fields published by enabled plugins. Each field includes its module, field ID, current value and expected format.
+Pass the plan ID or name to C<--plan>. The result shows whether the plan allows new Webmin logins and which permissions they receive. It also lists each plugin field with its module, ID, current value and expected format.
 
     cloudmin get-plan-features --plan "Default Plan"
 
 =head2 modify-plan-features
 
-Use C<--plugin-field MODULE:FIELD=VALUE> with the module and field ID from C<get-plan-features>. Repeat the option to change several fields. You can combine it with C<--webmin-login>. If any field is invalid, the whole plan stays unchanged.
+Use C<--webmin-permission NAME=yes> or C<--webmin-permission NAME=no> with a permission ID from C<get-plan-features>. Repeat the option to change several defaults for new logins. Each ID can appear only once. Omitted permissions keep their current values.
+
+Use C<--plugin-field MODULE:FIELD=VALUE> for each plugin field you want to change. Use the module and field ID from C<get-plan-features>. You can change plugin fields and login settings together. If any value is invalid, Cloudmin leaves the entire plan unchanged.
 
 The host and the plan must both allow new Webmin logins. Enable logins on the host before changing this permission. C<--webmin-login no> blocks new logins during and after machine creation. Existing logins stay unchanged.
 
+    cloudmin modify-plan-features --plan "Default Plan" \
+        --webmin-permission force=no --webmin-permission edit_memory=yes
     cloudmin modify-plan-features --plan "Default Plan" \
         --plugin-field cpu-policy:max=4
     cloudmin modify-plan-features --plan "Default Plan" --webmin-login no

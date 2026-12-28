@@ -125,7 +125,8 @@ my $cli =
 				enabled => 1, default => 0, machines => 1 } ], revision => 'features-rev' }
 				if $action eq 'features';
 			return [ $machine ] if $action eq 'feature_machines';
-			return { revision => 'plan-rev', webmin_login => 1 } if $action eq 'plan_features';
+			return { revision => 'plan-rev', webmin_login => 1,
+				 webmin_permissions => { force => 1, edit_memory => 0 } } if $action eq 'plan_features';
 			return { revision => 'login-rev', webmin_user => 'customer', available => 1, locked => 0 }
 				if $action eq 'get_webmin_login';
 			# Hardware, clone and capture preflights share
@@ -519,8 +520,10 @@ my %cases = (
 		{ feature => 'webmin_login', enabled => 1, default => 0, revision => 'features-rev' } ],
 	'get-plan-features' => [ 'plan_features', [ '--plan', 'Default plan' ], { plan => 'plan-id' } ],
 	'modify-plan-features' => [ 'modify_plan_features',
-		[ qw(--plan plan-id --webmin-login no --plugin-field sample:max=4 --plugin-field sample:min=1) ],
+		[ qw(--plan plan-id --webmin-login no --webmin-permission force=no --webmin-permission edit_memory=yes
+		     --plugin-field sample:max=4 --plugin-field sample:min=1) ],
 		{ plan => 'plan-id', allow_webmin_login => 0, revision => 'plan-rev',
+		  webmin_permission => [ 'force=no', 'edit_memory=yes' ],
 		  plugin_field => [ 'sample:max=4', 'sample:min=1' ] } ],
 	'get-webmin-login' => [ 'get_webmin_login', [], { id => $uuid } ],
 	'create-webmin-login' => [ 'create_webmin_login',
@@ -595,6 +598,15 @@ foreach my $command (@{Cloudmin::CLI::commands()}) {
 	unlike($out, qr/test-secret/, "$name does not print a secret");
 	}
 
+{
+	my (undef, $output) = run_cli([ qw(get-plan-features --plan plan-id) ]);
+	like($output, qr/edit_memory: No.*force: Yes/s, 'CLI shows reusable permission IDs and Yes or No');
+	my ($code, undef, undef, $calls) = run_cli([ qw(modify-plan-features --plan plan-id --webmin-permission terminal=no) ]);
+	is($code, 0, 'a permission change alone is valid');
+	is_deeply($calls->[-1]->[1], { plan => 'plan-id', revision => 'plan-rev',
+		webmin_permission => [ 'terminal=no' ] }, 'changing one permission leaves login creation unchanged');
+}
+
 # License removal uses the same --yes requirement as other destructive actions.
 {
 	my ($code, $out, $err, $calls) = run_cli([ 'deregister-license' ]);
@@ -629,6 +641,7 @@ is_deeply([ sort keys %mapped ], [ sort @actions ],
 			revision => 'features-rev' },
 		'get-plan-features' => { plan => 'plan-id' },
 		'modify-plan-features' => { plan => 'plan-id', 'webmin-login' => 0, revision => 'plan-rev',
+			'webmin-permission' => [ 'force=no', 'edit_memory=yes' ],
 			'plugin-field' => [ 'sample:max=4', 'sample:min=1' ] },
 		'get-webmin-login' => { id => $uuid },
 		'create-webmin-login' => { id => $uuid, 'webmin-user' => 'customer',
@@ -707,6 +720,8 @@ is_deeply([ sort keys %mapped ], [ sort @actions ],
 	for my $bad (
 		[modify_feature => { feature => 'webmin_login', enabled => 1 }],
 		[modify_plan_features => { plan => $job, revision => 'v1', 'webmin-login' => 'maybe' }],
+		[create => { name => 'guest', 'webmin-permission' => 'edit_cpus=yes' }],
+		[create_webmin_login => { id => $uuid, revision => 'v1', 'webmin-permission' => 'force=yes' }],
 		[create_webmin_login => { id => $uuid, revision => 'v1', 'webmin-user' => 'customer',
 			'webmin-password-file' => "$tmp/password" }],
 		[reset_webmin_password => { id => $uuid, revision => 'v1', 'webmin-user' => 'another',

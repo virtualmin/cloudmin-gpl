@@ -45,8 +45,8 @@ Actions:
 | `features` | None | Host `revision` and a `features` list with IDs, names, versions, sources, enabled states, defaults and machine counts. Plugins include `hooks` and, on load failure, `unavailable`. |
 | `feature_machines` | `feature` ID | IDs, names and states of matching machines, including stopped machines |
 | `modify_feature` | `token`, `revision`, `feature` ID and at least one of `enabled` or `default` | Feature ID and updated `revision` |
-| `plan_features` | `plan` ID | Plan ID, name, `webmin_login` permission, `plugin_fields` and `revision` |
-| `modify_plan_features` | `token`, `revision`, `plan` ID and at least one of `webmin-login` or `plugin-field` | Updated plan features and `revision` |
+| `plan_features` | `plan` ID | Plan ID, name, `webmin_login`, `webmin_permissions`, `plugin_fields` and `revision` |
+| `modify_plan_features` | `token`, `revision`, `plan` ID and at least one of `webmin-login`, `webmin-permission` or `plugin-field` | Updated plan features and `revision` |
 | `get_webmin_login` | VM `id` | VM ID, name and `available`. Existing logins also include `webmin_user` and `locked`. |
 | `create_webmin_login` | `token`, `revision`, VM `id`, `webmin-user`, `webmin-password` | Creates the customer's Webmin login for this VM |
 | `reset_webmin_password` | `token`, `revision`, VM `id`, `webmin-password` | Resets the customer's password and ends their Webmin sessions |
@@ -828,7 +828,13 @@ If Cloudmin cannot load the plugin or read its description, it returns `"unavail
 
 Only `webmin_login` accepts `default`. Disabling it on the host clears the browser default and preserves existing logins and plan permissions. Enable it on the host before changing a plan's permission. For `modify_plan_features`, send `webmin-login` in the request and read `webmin_login` in the response.
 
-Enabled [plugins](plugins.md) can publish `plugin_fields` through `plan_features`. Each field has a `module`, `id`, `desc`, `value` and `vdesc`. To change one or more fields, send `"plugin-field": ["cpu-policy:max=4"]` with the plan ID, revision and token to `modify_plan_features`. The CLI accepts a repeated `--plugin-field MODULE:FIELD=VALUE` option. You can change the login permission and plugin fields together. An invalid field cancels the whole update.
+`plan_features` returns the defaults for new logins in `webmin_permissions`. Each permission ID maps to `1` for allowed or `0` for denied. Every customer can view their assigned machine.
+
+Plans without saved defaults enable `power`, `force`, `console`, `terminal`, `password`, `edit_description` and, in Pro, `guest_keys`. The permissions `edit_cpus`, `edit_memory`, `edit_disk`, `edit_boot` and `edit_link` start disabled.
+
+To change one default, send `"webmin-permission": "force=no"` to `modify_plan_features`. To change several, send a list such as `"webmin-permission": ["force=no", "edit_memory=yes"]`. On the CLI, repeat `--webmin-permission NAME=yes|no` for each permission. Omitted permissions keep their values. An unknown or repeated ID cancels the entire update.
+
+Enabled [plugins](plugins.md) can publish `plugin_fields` through `plan_features`. Each field has a `module`, `id`, `desc`, `value` and `vdesc`. To change a field, send `"plugin-field": ["cpu-policy:max=4"]` with the plan ID, revision and token to `modify_plan_features`. On the CLI, repeat `--plugin-field MODULE:FIELD=VALUE` for each field. You can change login settings and plugin fields together. An invalid field cancels the entire update.
 
 Local feature records include `open_url` and `configure_url` when the Webmin user can open or configure a plugin. Dedicated API accounts have no interactive module access.
 

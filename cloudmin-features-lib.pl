@@ -151,8 +151,8 @@ with_data_lock($path, 0, sub {
 	});
 }
 
-# call_feature_api(action, input) reads or updates host features, and a
-# plan's login permission and plugin fields.
+# call_feature_api(action, input) reads or updates host features, plan
+# login settings and plugin fields.
 sub call_feature_api
 {
 my ($action, $input) = @_;
@@ -160,15 +160,29 @@ require_access('host');
 if ($action eq 'plan_features' || $action eq 'modify_plan_features') {
 	my $store = get_presets();
 	my $plan = $store->get('plan', $input->{'plan'});
+	my @grants = vm_login_grants();
 	if ($action eq 'modify_plan_features') {
 		require_access('manage');
 		get_image_jobs()->check_token(api_job_owner(), $input->{'token'});
-		my $fields = $input->{'plugin_field'} || [];
-		die "Specify a Webmin login permission or plugin field\n"
-			unless exists($input->{'allow_webmin_login'}) || @$fields;
-		if (exists $input->{'allow_webmin_login'}) {
+		my $fields = $input->{'plugin_field'} // [];
+		my $changes = $input->{'webmin_permission'} // [];
+		die "Expected a list of Webmin permissions\n" unless ref($changes) eq 'ARRAY';
+		die "Expected a list of plugin fields\n" unless ref($fields) eq 'ARRAY';
+		if (exists($input->{'allow_webmin_login'}) || @$changes) {
 			die "Webmin login creation is disabled\n" unless $config{'webmin_login'};
-			$plan->{'allow_webmin_login'} = $input->{'allow_webmin_login'};
+			$plan->{'allow_webmin_login'} = $input->{'allow_webmin_login'}
+				if exists $input->{'allow_webmin_login'};
+			my %seen;
+			foreach my $change (@$changes) {
+				my ($grant, $value) = $change =~ /\A(\w+)=(yes|no)\z/;
+				die "Use a supported Webmin permission in the form NAME=yes or NAME=no\n"
+					unless defined($grant) && grep { $_ eq $grant } @grants;
+				die "Repeated Webmin permission $grant\n" if $seen{$grant}++;
+				$plan->{'webmin_permissions'}->{$grant} = $value eq 'yes' ? 1 : 0;
+				}
+			}
+		elsif (!@$fields) {
+			die "Specify a Webmin login setting or plugin field\n";
 			}
 		save_plugin_plan_fields($plan, $fields) if @$fields;
 		$plan = $store->save('plan', { %$plan, plan_revision => $input->{'revision'} });
@@ -176,6 +190,7 @@ if ($action eq 'plan_features' || $action eq 'modify_plan_features') {
 	return { id => $plan->{'id'}, name => $plan->{'name'},
 		 plugin_fields => [ plugin_plan_fields($plan) ],
 		 webmin_login => $plan->{'allow_webmin_login'} ? 1 : 0,
+		 webmin_permissions => { map { $_ => $plan->{'webmin_permissions'}->{$_} } @grants },
 		 revision => Cloudmin::Presets::plan_revision($plan) };
 	}
 die "$text{'acl_denied'}\n" if $config{'noprefs'} || (!$api_account && $access{'noconfig'});
