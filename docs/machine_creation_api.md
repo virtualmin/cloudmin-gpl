@@ -236,7 +236,8 @@ to this pair.
 
 Browser forms generate attempt IDs on submission and POST to `submission.cgi`
 with `token`, `kind=vm`, `operation`, `proposed` and the previous `attempt` (empty
-on first submission). The response contains the selected `attempt`, or `error`.
+on first submission). For `operation=update`, include the VM's UUID as `id` on
+every attempt. The response contains the selected `attempt` or an `error`.
 After a failed or cancelled job finishes cleanup, the server records one new
 attempt. Concurrent retries and retries after a lost response return that same
 attempt. Active and successful jobs keep their IDs; partly completed operations
