@@ -273,7 +273,7 @@ my $form = show_preset_form('plan', $edit, { }, 'token');
 like($form, qr/name="memory_mib_units"/, 'memory uses a bytebox');
 like($form, qr/name="disk_gib_units"/, 'disk uses a bytebox');
 like($form, qr/name="clone"/, 'copy joins the standard form actions');
-like($form, qr/Allowed virtual server features/, 'permissions have their own plan section');
+like($form, qr/Allowed virtual machine features/, 'permissions have their own plan section');
 like($form, qr/name="allow_webmin_login"[^>]*disabled/, 'host policy disables the login permission');
 {
 	local $config{'webmin_login'} = 1;
