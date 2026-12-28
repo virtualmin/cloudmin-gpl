@@ -323,6 +323,7 @@ try:
             'vms': own.upper() + ' ' + foreign + ' ' + own,
             'power': 1,
             'console': 1,
+            'edit_description': 1,
         },
     )
     form = ACLForm(
@@ -340,10 +341,15 @@ try:
         'force': '0',
         'console': '1',
         'terminal': '0',
+        'edit_description': '1',
+        'edit_cpus': '0',
     }.items():
         assert (grant, value) in form.fields, (
             'Saved permission did not reload: ' + grant
         )
+    edit = page('/server-manager/edit_machine.cgi?id=' + own)
+    assert 'name="description"' in edit and 'name="cpus"' not in edit
+    assert 'name="cpu_limit"' not in edit and 'name="add_disk_pool"' not in edit
     # Invalid assignments must leave the previously saved ACL untouched.
     saved = Path(
         '/etc/webmin/server-manager/cloudmin-ui-check.acl'

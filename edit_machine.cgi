@@ -3,9 +3,6 @@ use strict;
 use warnings;
 our (%in, %text, $remote_user, $module_root_directory);
 require './server-manager-lib.pl';
-# Check VM assignments below for users with password-reset permission.
-error($text{'acl_denied'}) if (!can_access('host') &&
-			       !access_policy()->{'grants'}->{'password'});
 require "$module_root_directory/cloudmin-status-lib.pl";
 error_setup($text{'vm_edit_err'});
 error('Form is too large') if (($ENV{'CONTENT_LENGTH'} || 0) > 65536);
@@ -21,11 +18,15 @@ error_setup($text{'vm_control_error'})
 # Return successful saves to the selected editor tab.
 my $tab = $in{'vm_edit_tabs'} || 'resources';
 $tab = 'resources' if ($tab !~ /\A(?:resources|disks|interfaces|access)\z/);
-# Old password links now open the Access tab, including delegated sessions.
-$tab = 'access' if ($in{'password_reset'} || !can_access('host'));
+# Open Access for old password links and users without VM edit permissions.
+my $host = can_access('host');
+my $edit = can_access('edit', $in{'id'});
+my $accounts = $host || can_access('password', $in{'id'}) ||
+	(can_access('guest_keys', $in{'id'}) && has_ssh_key_manager());
+$tab = 'access' if ($in{'password_reset'} || !$host && !$edit);
 # Read-only sessions may view Access but cannot submit or review changes.
 error($text{'vm_manage_readonly'}) if (is_readonly_mode() &&
-				       ($tab ne 'access' || $in{'password_reset'} || $in{'action'} ||
+				       (!$host || $tab ne 'access' || $in{'password_reset'} || $in{'action'} ||
 					$in{'delete'} ||
 					defined($in{'delete_disk'}) || $in{'shutdown_requested'}));
 # Password submissions use the reset API without applying hardware fields.
@@ -48,10 +49,13 @@ if (($in{'action'} || '') eq 'reset_password') {
 		'&vm_edit_tabs=access&vm_access_tabs=password&password_saved=1');
 	exit;
 	}
-# A password grant does not permit hardware, power or deletion actions.
-error($text{'acl_denied'}) if (!can_access('host') &&
-			       ($in{'action'} || $in{'delete'} || defined($in{'delete_disk'}) ||
-				$in{'shutdown_requested'}));
+# Customers can update assigned VMs. Only administrators can use the
+# editor's power and deletion controls.
+if (!$host) {
+	error($text{'acl_denied'}) if !$edit && !$accounts;
+	error($text{'acl_denied'}) if $in{'delete'} || defined($in{'delete_disk'}) ||
+		$in{'shutdown_requested'} || $in{'action'} && (!$edit || $in{'action'} ne 'update');
+	}
 if (($in{'action'} || '') eq 'webmin_login') {
 	error_setup($text{'vm_login_error'});
 	my $result = eval {
@@ -126,17 +130,13 @@ if (($ENV{'REQUEST_METHOD'} || '') eq 'POST' && $in{'action'}) {
 		 'vm_saved='.urlize($job->{'id'}));
 	exit;
 	}
-# Access needs only guest inventory; it must also work for password delegates.
-my $access_only = !can_access('host') || is_readonly_mode();
-error($text{'acl_denied'})
-	if (!can_access('host') && !can_access('password', $in{'id'}));
 # Read-only rendering must not open the writable token store.
 my $token = is_readonly_mode()
 	? ''
 	: get_image_jobs()->form_token($remote_user);
 my $access_vm;
 # Confirmation and shutdown pages do not render guest access controls.
-if (!$in{'delete'} && !defined($in{'delete_disk'}) &&
+if ($accounts && !$in{'delete'} && !defined($in{'delete_disk'}) &&
     !$in{'shutdown_requested'}) {
 	$access_vm = eval { get_libvirt()->get_domain($in{'id'}, 1) };
 	error(error_html($@
@@ -144,7 +144,7 @@ if (!$in{'delete'} && !defined($in{'delete_disk'}) &&
 		: 'Virtual machine not found')) if (!$access_vm);
 	}
 # Restricted sessions render Access without querying hardware edit settings.
-if ($access_only) {
+if (!$edit) {
 	ui_print_header(html_escape($access_vm->{'name'}), $text{'vm_edit'}, '',
 			'machine');
 	select_theme_server($access_vm);

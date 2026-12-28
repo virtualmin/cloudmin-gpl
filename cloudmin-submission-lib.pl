@@ -13,7 +13,12 @@ sub prepare_submission
 my ($input) = @_;
 # This only selects an attempt. The final form submission checks the license and
 # reports any refusal through the page's normal error handler.
-require_access('host');
+if (($input->{'kind'} // '') eq 'vm' && ($input->{'operation'} // '') eq 'update') {
+	require_access('edit', $input->{'id'});
+	}
+else {
+	require_access('host');
+	}
 die "Changes are disabled in read-only mode\n" if (is_readonly_mode());
 # Signed tokens enforce ownership and expiry before reading job state.
 my $result;

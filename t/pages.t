@@ -793,6 +793,37 @@ unlike($stopped_editor, qr/id="vm-shutdown-form"/,
        'stopped editor has no shutdown control');
 like($stopped_editor, qr/form="vm-edit-form"/,
      'Save remains attached to the editor');
+{
+	my $guest = { %$settings,
+		disks => [ { target => 'vda', role => 'system' } ],
+		interfaces => [ { type => 'network', mac => '52:54:00:00:00:01', link => 'up' } ],
+		edit_limits => { cpus => 3, memory_mib => 1280, boot => 1, link => 1,
+			disk => { target => 'vda', capacity => 2 * 1024**3,
+				  max_bytes => 4 * 1024**3 } } };
+	my $form = show_vm_edit_form($guest, 'fixture-token');
+	for my $name (qw(cpus memory_mib boot bootmenu disk_0_size nic_0_link)) {
+		like($form, qr/name="$name"/, "customers can edit $name");
+		}
+	like($form, qr/name="cpus"[^>]*data-vm-max="3"/, 'customer sees the CPU ceiling');
+	$guest->{'edit_limits'}->{'cpus'} = 1;
+	$guest->{'edit_limits'}->{'memory_mib'} = 512;
+	my $reduced = show_vm_edit_form($guest, 'fixture-token');
+	for my $name (qw(cpus memory_mib)) {
+		like($reduced, qr/name="$name"[^>]*value=""/, "above-limit $name starts blank");
+		}
+	unlike($form, qr/name="(?:description|cpu_limit|memory_limit_mib|add_disk_pool|nic_0_network|password)"|vm-delete-form/,
+	       'ungranted fields and host controls are absent');
+	$guest->{'edit_limits'} = { no_plan => 1, description => 1 };
+	$form = show_vm_edit_form($guest, 'fixture-token', 0, 0, 'access', 'Guest password form');
+	like($form, qr/name="description".*?<\/form>.*?Guest password form/s,
+	     'description and guest password remain separate without a plan');
+	unlike($form, qr/name="(?:cpus|memory_mib|disk_0_size|boot|nic_0_link)"/,
+	       'unavailable resource and device fields are omitted');
+	$guest->{'edit_limits'} = { no_plan => 1 };
+	$form = show_vm_edit_form($guest, 'fixture-token');
+	like($form, qr/\Q$text{'vm_edit_no_plan'}\E/, 'missing plan explains the restriction');
+	unlike($form, qr/id="vm-edit-form"/, 'no empty save form when no fields apply');
+}
 # Running guests keep the editor and deletion confirmation available.
 my $running_editor = show_vm_edit_form({ %$settings, active => 1,
 					 live_limits =>
@@ -1759,6 +1790,12 @@ unlike($pending_row->[1], qr/<a[^>]*\shidden(?:\s|>)/,
 	     'separate force permission shows force-off');
 	unlike($details, qr/value="reboot"|value="shutdown"|value="start"/,
 	       'force permission does not expose ordinary power controls');
+	{
+		local $access{'edit_memory'} = 1;
+		my @items = get_menu_items([ $vm ], $id, 0, 1, 0);
+		ok(grep({ un_urlize($_->{'link'} || '') =~ /edit_machine\.cgi\?id=$id$/ } @items),
+		   'a memory grant opens the assigned VM editor directly');
+	}
 	# Password delegates can enter the editor without
 	# receiving hardware access.
 	$access{'force'} = 0; $access{'password'} = 1;

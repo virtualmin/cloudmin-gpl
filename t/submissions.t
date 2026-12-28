@@ -11,6 +11,8 @@ use WebminCore qw(convert_to_json convert_from_json);
 require "$Bin/../lib/Cloudmin/Images.pm";
 require "$Bin/../lib/Cloudmin/Jobs.pm";
 require "$Bin/../cloudmin-submission-lib.pl";
+require "$Bin/../cloudmin-access-lib.pl";
+our %access;
 our $module_var_directory = tempdir(CLEANUP => 1);
 our $remote_user = 'fixture';
 my (%locks, %busy);
@@ -38,12 +40,6 @@ $images
 sub get_vm_jobs
 {
 $jobs
-}
-
-# require_access(scope) permits preparation while licensing blocks new changes.
-sub require_access
-{
-die "License required\n" if ($_[0] ne 'host'); 1
 }
 
 # is_readonly_mode() allows submissions in the fixture.
@@ -167,6 +163,20 @@ for my $operation (
 					'd' x 32 })->{'attempt'}, 'd' x 32,
 	   "$operation retries a clean failure");
 	}
+# Edit attempts are restricted to the assigned machine.
+{
+	my $uuid = '11111111-2222-4333-8444-555555555555';
+	local %access = ( admin => 0, vms => $uuid, edit_cpus => 1 );
+	my %edit = ( %input, id => $uuid, token => $images->form_token($remote_user),
+		     operation => 'update' );
+	ok(prepare_submission(\%edit)->{'attempt'}, 'a customer can start an edit on the assigned VM');
+	for my $change ({ id => 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' },
+			{ operation => 'delete' }, { kind => 'image' }) {
+		ok(!eval { prepare_submission({ %edit, %$change }); 1 },
+		   'the edit permission applies only to updates on the assigned VM');
+		like($@, qr/permissions/, 'rejected before opening another job');
+		}
+}
 # Image batches retry failures individually and retain successful imports.
 my %image_input =
 	( token => $token, kind => 'image', selection => "rocky\ndebian",

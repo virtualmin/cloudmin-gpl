@@ -108,6 +108,8 @@
                 operation: operation || '',
                 [field]: previous
             });
+            // Cloudmin checks edit permission for this specific VM.
+            if (operation === 'update') fields.set('id', form.elements.id.value);
             if (image && form.elements.install_type.value === 'download') {
                 // Batch imports advance each failed selection independently.
                 fields.set(

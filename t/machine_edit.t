@@ -323,13 +323,23 @@ foreach my $failure ( 'Guest agent is not responding',
 		qw(settings update delete delete_disk start shutdown)) {
 		my $denied = submit($action, '', $complete);
 		like($denied->{'error'}, qr/permissions/,
-		     "$action still requires host access");
+		     "password reset does not allow $action");
 		is_deeply($denied->{'calls'}, [ ],
 			  'refusal happens before the controller');
+		}
+	$access{'edit_cpus'} = 1;
+	is_deeply(submit('update', 'resources', $queued, $complete)->{'calls'},
+		  [ 'update', 'status' ], 'delegated saves wait for their own job');
+	for my $action (qw(webmin_login delete delete_disk start shutdown)) {
+		like(submit($action, '', $complete)->{'error'}, qr/permissions/,
+		     "CPU grant does not allow $action");
 		}
 	# Webmin read-only mode blocks both the form and its
 	# POST, despite the grant.
 	$readonly = 1;
+	like(submit('update', 'resources', $complete)->{'error'}, qr/read-only/,
+	     'read-only mode overrides edit grants');
+	delete $access{'edit_cpus'};
 	like($open_reset->()->{'error'}, qr/read-only/,
 	     'read-only users cannot open reset');
 	like(submit('reset_password', '', { id => $uuid })->{'error'},

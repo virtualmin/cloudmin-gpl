@@ -362,6 +362,14 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
         7,
         'blocked form cannot submit through the keyboard'
     );
+    const edit = new Form('edit_machine.cgi', 'update');
+    edit.elements.id = {value: 'assigned-machine'};
+    const updating = listeners.submit(submitEvent(edit));
+    await tick();
+    assert.equal(requests.at(-1).get('id'), 'assigned-machine');
+    accept({attempt: '9'.repeat(32)});
+    await updating;
+    assert.equal(forwarded, 8, 'the edit submits once after the VM check');
     console.log(
         'PASS: validation, double-clicks, Back, SPA restoration, lost replies, recovery, navigation, upload retries and AJAX guards'
     );

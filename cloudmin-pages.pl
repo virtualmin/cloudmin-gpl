@@ -1354,21 +1354,18 @@ if ($vm) {
 				 @$servers ] },
 	     { type => 'item', desc => $text{'vm_details'},
 	       link => "$base/machine.cgi?id=$id" });
-	# Delegated and read-only sessions open only the
-	# permitted Access controls.
-	my $guest_keys = can_access('host') &&
-			 -r "$module_root_directory/pro/SSHKeys.pm";
+	# Guest account changes do not require hardware edit permissions.
+	my $guest_keys = -r "$module_root_directory/pro/SSHKeys.pm" &&
+		(can_access('host') || can_access('guest_keys', $vm->{'uuid'}));
+	my $edit = can_access('edit', $vm->{'uuid'});
 	push(@items, { type => 'item', desc => $text{'vm_edit'},
 		       link => "$base/edit_machine.cgi?id=$id".
 			       ($readonly
 				       ? '&vm_edit_tabs=access&vm_access_tabs=ssh_keys'
-				       : can_access('manage')
+				       : $edit
 					       ? ''
 					       : '&vm_edit_tabs=access') })
-		if ((!$readonly &&
-		     (can_access('manage') ||
-		      can_access('password', $vm->{'uuid'}))) ||
-		    ($readonly && $guest_keys));
+		if ($guest_keys || !$readonly && ($edit || can_access('password', $vm->{'uuid'})));
 	push(@items, { type => 'item', desc => $text{'snapshots_title'},
 		       link => "$base/snapshots.cgi?id=$id" })
 		if (can_access('host'));
@@ -2823,7 +2820,7 @@ my ($id, $operation, $uuid) = @_;
 # Ordinary page visits have no completed edit to report.
 return if (!$id);
 # Status access is restricted to the current user; stale links add no feedback.
-my $job = eval { call_vm_api(1, 'status', { job => $id }); };
+my $job = eval { call_vm_api(1, 'status', { job => $id, id => $uuid }); };
 return if (!$job || $job->{'state'} ne 'complete' ||
 	   $job->{'operation'} ne $operation ||
 	   (defined($uuid) && $job->{'uuid'} ne $uuid));
@@ -3249,6 +3246,112 @@ foreach my $entry (@tabs) {
 return $html.ui_tabs_end(1);
 }
 
+# vm_boot_fields(settings) offers only devices already attached to the VM.
+sub vm_boot_fields
+{
+my ($s) = @_;
+my @boot = ( [ '', $text{'vm_boot_unchanged'} ],
+	     (map { [ 'disk:'.$_->{'target'}, vm_disk_label($_) ] }
+	      @{$s->{'disks'}}),
+	     (map { [ 'nic:'.$_->{'mac'},
+		      $text{'vm_boot_network'}.' ('.$_->{'mac'}.')' ] }
+	      @{$s->{'interfaces'}}) );
+my $page = ui_table_row($text{'vm_boot_first'},
+		      ui_select('boot', '', \@boot, undef, 0, 0));
+$page .= ui_table_row($text{'vm_boot_menu'},
+		      ui_hidden('bootmenu_present', 1).
+		      ui_checkbox('bootmenu', 1, $text{'index_yes'},
+				  $s->{'bootmenu'},
+				  undef, 0));
+return $page;
+}
+
+# show_customer_vm_edit(settings, token, [tab], [access]) shows the fields
+# a customer can change. Guest passwords and SSH keys use separate forms.
+sub show_customer_vm_edit
+{
+my ($s, $token, $tab, $access) = @_;
+my $limits = $s->{'edit_limits'};
+my $page = show_vm_pending_banner($s);
+my $table = ui_table_start(undef, 'width=100%', 2);
+my $fields = '';
+my $notice = '';
+if ($limits->{'no_plan'}) {
+	$notice = ui_alert_box($text{'vm_edit_no_plan'}, 'info', undef, undef, '');
+	}
+foreach my $key (qw(cpus memory_mib)) {
+	my $max = $limits->{$key} || next;
+	my $memory = $key eq 'memory_mib';
+	my $above = $s->{$key} > $max;
+	# Leave values above the limit blank so other edits preserve them.
+	my $input = $memory
+		? ui_bytesbox($key, $above ? '' : $s->{$key} * 1024**2, 4, 0,
+			      'data-vm-resource="size" data-vm-min="268435456" data-vm-max="'.
+			      int($max * 1024**2).'"', 1024**2, 1024**3)
+		: ui_textbox($key, $above ? '' : $s->{$key}, 2, 0, undef,
+			     'data-vm-resource data-vm-min="1" data-vm-max="'.$max.'"');
+	$input .= ' '.text('vm_edit_limit', $memory ? nice_size_text($max * 1024**2) : $max);
+	$input .= ui_note(text('vm_edit_above_limit',
+				$memory ? nice_size_text($s->{$key} * 1024**2) : $s->{$key}), 0)
+		if $above;
+	$fields .= ui_table_row($text{'vm_'.$key}, $input);
+	}
+if (my $disk = $limits->{'disk'}) {
+	my $max = nice_size_text($disk->{'max_bytes'});
+	if ($disk->{'capacity'} < $disk->{'max_bytes'}) {
+		$fields .= ui_table_row($text{'vm_disk_role_system'},
+			ui_hidden('disk_0_target', $disk->{'target'}).
+			ui_bytesbox('disk_0_size', '', 4, 0,
+				'data-vm-resource="size" data-vm-min="'.$disk->{'capacity'}.
+				'" data-vm-max="'.$disk->{'max_bytes'}.'"', 1024**3, 1024**3).
+			ui_note(text('vm_edit_disk_limit', nice_size_text($disk->{'capacity'}), $max), 0));
+		}
+	else {
+		$notice .= ui_note(text('vm_edit_disk_full', $max), 0);
+		}
+	}
+$fields .= ui_table_row($text{'vm_description'},
+			ui_textarea('description', $s->{'description'}, 3, 60, undef, 0))
+	if $limits->{'description'};
+$fields .= vm_boot_fields($s) if $limits->{'boot'};
+if ($limits->{'link'}) {
+	my $i = 0;
+	foreach my $nic (@{$s->{'interfaces'}}) {
+		next unless $nic->{'type'} =~ /\A(?:network|bridge)\z/;
+		my $prefix = 'nic_'.$i++;
+		$fields .= ui_table_row(html_escape($nic->{'mac'}),
+			ui_hidden($prefix.'_mac', $nic->{'mac'}).
+			ui_hidden($prefix.'_link_present', 1).
+			ui_toggle({ name => $prefix.'_link', value => 'up',
+				    label => $text{'vm_cable_connected'}, round => 1,
+				    checked => $nic->{'link'} eq 'up' }));
+		}
+	}
+$table .= $fields.ui_table_end();
+if ($access) {
+	$page .= ui_tabs_start([ [ 'resources', $text{'vm_edit_resources'} ],
+				 [ 'access', $text{'vm_edit_access'} ] ],
+			       'vm_edit_tabs', ($tab || '') eq 'access' ? 'access' : 'resources', 1).
+		 ui_tabs_start_tab('vm_edit_tabs', 'resources');
+	}
+$page .= $notice;
+if ($fields) {
+	$page .= ui_p($text{'vm_edit_desc'}).show_vm_resource_input_styles().
+		vm_edit_form_start($s, $token, 'update', undef, 'vm-edit-form').
+		ui_tag('div', $table, { 'data-vm-edit-fields' => '' }).
+		ui_form_end([ [ undef, $text{'save'} ] ]);
+	}
+elsif (!$notice) {
+	$page .= ui_note($text{'vm_edit_no_fields'}, 0);
+	}
+if ($access) {
+	$page .= ui_tabs_end_tab('vm_edit_tabs', 'resources').
+		 ui_tabs_start_tab('vm_edit_tabs', 'access').$access.
+		 ui_tabs_end_tab('vm_edit_tabs', 'access').ui_tabs_end(1);
+	}
+return vm_editor_page($page);
+}
+
 # show_vm_edit_form(settings, token, [deleting], [shutdown_requested], [tab],
 #                   [access_html])
 # Renders hardware edits or a separate disk-selection confirmation for deletion.
@@ -3258,6 +3361,7 @@ sub show_vm_edit_form
 {
 my ($s, $token, $deleting, $shutdown_requested, $tab, $access) = @_;
 my $page = ui_page_assets();
+return $page.show_customer_vm_edit($s, $token, $tab, $access) if $s->{'edit_limits'};
 if ($s->{'active'} && $shutdown_requested) {
 	# Keep the waiting page until the requested shutdown completes.
 	$page .= ui_alert_box($text{'vm_edit_shutdown_requested'},
@@ -3424,19 +3528,7 @@ $page .= ui_table_row($text{'vm_memory_limit'},
 $page .= ui_table_row($text{'vm_description'},
 		      ui_textarea('description', $s->{'description'}, 3, 60,
 				  undef, 0));
-my @boot = ( [ '', $text{'vm_boot_unchanged'} ],
-	     (map { [ 'disk:'.$_->{'target'}, vm_disk_label($_) ] }
-	      @{$s->{'disks'}}),
-	     (map { [ 'nic:'.$_->{'mac'},
-		      $text{'vm_boot_network'}.' ('.$_->{'mac'}.')' ] }
-	      @{$s->{'interfaces'}}) );
-$page .= ui_table_row($text{'vm_boot_first'},
-		      ui_select('boot', '', \@boot, undef, 0, 0));
-$page .= ui_table_row($text{'vm_boot_menu'},
-		      ui_hidden('bootmenu_present', 1).
-		      ui_checkbox('bootmenu', 1, $text{'index_yes'},
-				  $s->{'bootmenu'},
-				  undef, 0));
+$page .= vm_boot_fields($s);
 if (!$s->{'active'} || defined($s->{'live_limits'}->{'pcie_ports'}) &&
     !$s->{'live_limits'}->{'pcie_ports'}) {
 	# Only guests without spare PCIe ports need the
@@ -3707,6 +3799,13 @@ $page .= ui_table_end().ui_page_end().ui_tag_end('div').
 	 ui_tabs_end_tab('vm_edit_tabs', 'access').ui_tabs_end(1).
 	 ui_tag('div', vm_edit_buttons($s, $token),
 		{ id => 'vm-edit-actions' });
+return vm_editor_page($page);
+}
+
+# vm_editor_page(html) initializes the resource widgets for either editor.
+sub vm_editor_page
+{
+my ($page) = @_;
 $page = ui_tag('div', $page, { id => 'vm-editor' });
 $page .= ui_tag('script', '',
 		{ src => get_webprefix().'/server-manager/machine_edit.js?'.
