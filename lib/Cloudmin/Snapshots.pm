@@ -156,7 +156,7 @@ die "Wait for the current libvirt operation to finish\n" if ($info->{'type'});
 sub check_agent
 {
 my ($domain) = @_;
-# Use the host's agent timeout; it is shared with status and external clients.
+# Keep the shared guest agent timeout used by status and external clients.
 my $info = eval { $domain->get_guest_info(2, 0) };
 die "QEMU Guest Agent is not responding. Allow a clean shutdown before the snapshot, or install and start the guest agent inside the virtual machine\n"
 	if (ref($info) ne 'HASH' || !keys(%$info));
@@ -440,8 +440,8 @@ if ($action eq 'snapshot_create') {
 	die "Select how to prepare the snapshot\n"
 		if ($mode !~ /\A(?:prepared|unprepared)\z/);
 	if ($r->{'active'} && $mode eq 'prepared') {
-		# Consent to downtime is a fallback: a responding
-		# agent keeps the VM live.
+		# Keep the VM running if the guest agent responds, even when
+		# shutdown is allowed.
 		my $prepared = eval { check_agent($domain); 1 };
 		my $error = $@;
 		die $error if (!$prepared && !$r->{'shutdown'});
@@ -633,9 +633,9 @@ if ($capture || $r->{'operation'} eq 'snapshot_create') {
 			if ($r->{'mode'} eq 'prepared');
 		});
 	my $ok = eval {
-		# LVM drains each origin's block I/O while creating its
-		# snapshot. Freeze filesystems before pausing so the agent
-		# can finish its flush.
+		# LVM drains each origin's block I/O during the snapshot. Freeze
+		# filesystems before pausing so the guest agent can finish
+		# flushing writes.
 		if ($domain->is_active()) {
 			$domain->fs_freeze([ ], 0)
 				if ($r->{'mode'} eq 'prepared');
@@ -1001,8 +1001,8 @@ return $jobs->run_worker($id, sub {
 				if ($r->{'operation'} eq 'snapshot_create' &&
 				    $r->{'shutdown'} &&
 				    !$job->{'resources'}->{'started'} && eval { check_agent($domain); 1 }) {
-					# The agent may have started while
-					# queued; avoid unnecessary downtime.
+					# The guest agent may have started while
+					# this job was queued.
 					$job = $jobs->update($id, sub {
 						@{$_[0]->{'request'}}{qw(shutdown restart mode)} = ( 0, 0, 'prepared' );
 						});
@@ -1062,9 +1062,9 @@ return $jobs->run_worker($id, sub {
 					# DISK_ONLY | ATOMIC
 					my $flags = 16 | 128;
 					if ($r->{'mode'} eq 'prepared') {
-						# Libvirt checks the live agent
-						# and performs
-						# freeze/snapshot/thaw.
+						# Libvirt uses the guest agent
+						# to freeze and thaw filesystems
+						# around the snapshot.
 						$jobs->update($id,
 							      sub { $_[0]->{'resources'}->{'quiescing'} = 1; });
 						# QUIESCE; never retry

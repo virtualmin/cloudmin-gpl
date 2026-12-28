@@ -99,7 +99,7 @@ ok($result->{'serial_available'},
    'serial pages can reopen when the device is active');
 unlike(join(' ', values(%{$result->{'labels'}})),
        qr/boot.*complete|setup.*complete/i,
-       'agent and SSH replies do not imply completed guest setup');
+       'guest agent and SSH replies do not imply completed guest setup');
 
 for my $state (qw(shutoff paused crashed shutdown)) {
 	local $vm->{'state'} = $state;

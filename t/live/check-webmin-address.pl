@@ -24,7 +24,7 @@ die "Choose a running guest\n" if (!$vm->{'active'});
 # a read-only adapter.
 no warnings 'redefine';
 local *main::get_libvirt = sub { $adapter };
-# Require a host lease so this test exercises MAC matching, not agent reports.
+# Require a host lease to test MAC matching independently of guest agent data.
 my $domain = $adapter->find_domain($uuid);
 my @leases = grep { ($_->{'source'} || '') eq 'lease' }
 	     @{$adapter->get_domain_addresses($domain, $vm, 1)};

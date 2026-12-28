@@ -235,8 +235,8 @@ def ssh(address, command, timeout=120):
     )
 
 
-# address(domain, [expected]) waits for SSH at a static IP or an
-# agent-reported IP.
+# address(domain, [expected]) waits for SSH at a static IP or one reported by
+# the guest agent.
 def address(domain, expected=None):
     deadline = time.monotonic() + 420
     diagnostic = 'No guest address yet'
@@ -517,8 +517,8 @@ def make_source():
     run('qemu-img', 'convert', '-O', 'qcow2', str(image), str(disk))
     run('qemu-img', 'resize', str(disk), '12G')
     run('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key))
-    # Install the agent once while repositories are reachable on the
-    # bootstrap net.
+    # Install the guest agent once while repositories are
+    # reachable on the bootstrap net.
     user_data = {
         'package_update': True,
         'packages': ['qemu-guest-agent'],

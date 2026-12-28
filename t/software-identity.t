@@ -34,10 +34,10 @@ my (@calls, $reply, $open_error, $read_error);
 			  { count => length($json),
 			    'buf-b64' => encode_base64($json) } };
 	is($adapter->get_setup_host_key($uuid), $public,
-	   'public host key comes from the domain agent');
+	   'public host key comes from the guest agent');
 	is_deeply([ map { $_->[1] } @calls ],
 		  [ qw(guest-file-open guest-file-read guest-file-close) ],
-		  'agent handles are closed after reading');
+		  'guest agent handles are closed after reading');
 	is_deeply($calls[0]->[2],
 		  { path => '/var/log/qemu-ga/cloudmin-identity.json',
 		    mode => 'r' },
@@ -46,17 +46,17 @@ my (@calls, $reply, $open_error, $read_error);
 		  'public identity read is bounded');
 
 	# Startup and transport loss are retryable without
-	# leaking agent handles.
+	# leaking guest agent handles.
 	$open_error = 1;
 	@calls = ();
 	is($adapter->get_setup_host_key($uuid), undef,
-	   'unavailable agent is a boot condition');
+	   'an unavailable guest agent allows another attempt during boot');
 	is(scalar(@calls), 1, 'no handle is closed when opening failed');
 	$open_error = 0;
 	$read_error = 1;
 	@calls = ();
 	is($adapter->get_setup_host_key($uuid), undef,
-	   'agent restart during read is retryable');
+	   'guest agent restart during read is retryable');
 	is($calls[-1]->[1], 'guest-file-close',
 	   'failed reads still close their handles');
 	$read_error = 0;
@@ -107,7 +107,7 @@ my (@calls, $reply, $open_error, $read_error);
 		  'error: Guest agent is not responding: QEMU guest agent is not connected' ] ) {
 		($exit, $stderr) = @$case;
 		is($adapter->get_setup_host_key($uuid), undef,
-		   'agent startup or timeout remains retryable');
+		   'guest agent startup or timeout remains retryable');
 		}
 	# Host failures cannot improve by waiting for guest preparation.
 	for my $message ( 'error: Failed to connect socket: Permission denied',
@@ -181,9 +181,9 @@ my (@calls, $reply, $open_error, $read_error);
 # Read-only access and malformed identifiers fail before any host command runs.
 my $readonly = Cloudmin::Libvirt->new();
 ok(!eval { $readonly->get_setup_host_key($uuid); 1 },
-   'read-only adapter cannot issue agent file operations');
+   'read-only adapter cannot issue guest agent file operations');
 like($@, qr/write permission/, 'read-only denial is explicit');
 ok(!eval { $adapter->get_setup_host_key('name;command'); 1 },
-   'agent lookup requires a UUID');
+   'guest agent lookup requires a UUID');
 like($@, qr/identifier/, 'invalid identifier fails before launching virsh');
 done_testing();

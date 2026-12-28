@@ -144,8 +144,8 @@ plan skip_all => 'SQLite and XML::LibXML are required'
 	{
 	}
 
-	# get_guest_info(self, [types]) counts probes and
-	# models agent availability.
+	# get_guest_info(self, [types]) counts probes and models
+	# guest agent availability.
 	sub get_guest_info
 	{
 	$_[0]->{'agent_probes'}++; die "No agent\n"
@@ -442,7 +442,7 @@ return $service->{'jobs'}->get($id);
 	my ($service, $jobs, $domain) = fixture();
 	$domain->{'active'} = 1;
 	ok(!eval { submit($service, 'create'); 1 },
-	   'live default rejects an absent agent');
+	   'live default rejects an absent guest agent');
 	like($@, qr/Guest Agent/,
 	     'absence is explained before reserving a job');
 	$domain->{'agent'} = 1;
@@ -470,7 +470,7 @@ return $service->{'jobs'}->get($id);
 	is($domain->{'flags'}, 16 | 128,
 	   'only explicit unprepared choice omits quiescing');
 	is($jobs->get($id)->{'state'}, 'complete',
-	   'explicit unprepared snapshot works without an agent');
+	   'explicit unprepared snapshot works without a guest agent');
 	}
 {
 	my ($service, $jobs, $domain) = fixture();
@@ -570,12 +570,12 @@ return $service->{'jobs'}->get($id);
 	my $id = submit($service, 'create', { shutdown => 1, restart => 1 });
 	$service->run($id);
 	is($jobs->get($id)->{'state'}, 'complete',
-	   'shutdown snapshot and restart complete without an agent');
+	   'shutdown snapshot and restart complete without a guest agent');
 	is($domain->{'shutdowns'}, 1, 'one normal shutdown is requested');
 	ok(!$domain->{'snapshot_active'},
 	   'snapshot is taken only after the VM stops');
 	is($domain->{'flags'}, 16 | 128,
-	   'offline creation does not freeze an absent agent');
+	   'offline snapshots skip filesystem freezing through the guest agent');
 	ok($domain->is_active(),
 	   'the VM starts again after successful creation');
 	is($service->inventory($domain->get_uuid_string())
@@ -696,9 +696,9 @@ return $service->{'jobs'}->get($id);
 	is($jobs->get($id)->{'state'}, 'complete',
 	   'fallback consent still allows live preparation');
 	ok(!$domain->{'shutdowns'} && !$domain->{'starts'},
-	   'a working agent never causes snapshot downtime');
+	   'a working guest agent never causes snapshot downtime');
 	is($domain->{'flags'}, 16 | 128 | 64,
-	   'available agent is used even if the form was rendered while missing');
+	   'a guest agent that starts after the form loads can still prepare the snapshot');
 	}
 {
 	my ($service, $jobs, $domain) = fixture();
@@ -707,7 +707,7 @@ return $service->{'jobs'}->get($id);
 	$domain->{'agent'} = 1;
 	$service->run($id);
 	ok(!$domain->{'shutdowns'},
-	   'an agent that starts while queued prevents unnecessary downtime');
+	   'no shutdown if the guest agent starts while the job is queued');
 	is($jobs->get($id)->{'request'}->{'mode'}, 'prepared',
 	   'the journal records the preparation actually used');
 	}

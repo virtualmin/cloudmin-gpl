@@ -68,8 +68,8 @@ require "$Bin/../lib/Cloudmin/Snapshots.pm";
 	push(@{$_[0]->{events}}, 'resume'); $_[0]->{state} = 1;
 	}
 
-	# fs_thaw(self, mountpoints, flags) refuses an
-	# unresponsive paused agent.
+	# fs_thaw(self, mountpoints, flags) fails while the VM is paused because
+	# the guest agent cannot respond.
 	sub fs_thaw
 	{
 	die "Agent cannot thaw while paused\n" if ($_[0]->{state} == 3);

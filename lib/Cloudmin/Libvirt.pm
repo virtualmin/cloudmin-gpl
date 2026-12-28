@@ -852,9 +852,8 @@ $self->complete_domain($domain, $record, $skip_addresses);
 return $record;
 }
 
-# get_guest_status(self, uuid) Reads power, guest-agent and address signals
-# inside the bounded status worker. A responding agent does not establish that
-# guest setup has finished.
+# get_guest_status(self, uuid) reads power, guest agent and address data in the
+# time-limited status worker. The guest agent can respond before setup finishes.
 sub get_guest_status
 {
 my ($self, $uuid) = @_;
@@ -862,17 +861,17 @@ my $domain = $self->find_domain($uuid) || die "Virtual machine not found\n";
 my $record = $self->get_domain_record($domain, 1);
 $self->complete_domain($domain, $record, 1);
 $record->{'agent'} = 'unavailable';
-# Stopped guests have no agent or current interface addresses to query.
+# Stopped VMs cannot answer guest agent or address queries.
 return $record if (!$record->{'active'});
-# Agent timeouts belong to the domain, not this connection. The probe process
-# deadline bounds this read without changing another client's freeze timeout.
+# The guest agent timeout applies to the entire domain. Limit the probe process
+# instead so other clients keep their filesystem freeze timeout.
 if ($record->{'state'} =~ /\A(?:running|blocked)\z/) {
 	my $info = eval { $domain->get_guest_info(2, 0) };    # GUEST_INFO_OS
 	# An empty or failed reply does not establish guest-agent readiness.
 	$record->{'agent'} = 'responding'
 		if (ref($info) eq 'HASH' && keys(%$info));
 	}
-# Agent addresses are useful only when the agent answered this check.
+# Ask the guest agent for addresses only if it just responded.
 my $ok = eval {
 	$record->{'addresses'} = $self->get_domain_addresses($domain, $record,
 							     $record->{'agent'} ne 'responding');
@@ -885,7 +884,7 @@ return $record;
 
 # set_user_password(self, uuid, username, password) Resets an existing guest
 # account's password without saving it in Cloudmin. Requires a writable adapter,
-# running guest and responding agent.
+# running VM and responding guest agent.
 sub set_user_password
 {
 my ($self, $uuid, $username, $password) = @_;
@@ -905,7 +904,7 @@ my $domain = $self->find_domain($uuid) || die "Virtual machine not found\n";
 # a browser may be old.
 my $state = $domain->get_info()->{'state'};
 die "The virtual machine must be running\n" if ($state != 1 && $state != 2);
-# Treat a failed or empty agent probe as unavailable before sending the secret.
+# Require a nonempty guest agent reply before sending the password.
 my $info = eval { $domain->get_guest_info(2, 0) };    # GUEST_INFO_OS
 die "The guest agent is not responding\n"
 	if (ref($info) ne 'HASH' || !keys(%$info));
@@ -928,7 +927,7 @@ return '';
 }
 
 # setup_agent_command(self, uuid, command, [arguments], [final_attempt]) Returns
-# a decoded guest-file reply, or undef while the agent is not ready.
+# a decoded guest-file reply, or undef until the guest agent is ready.
 # final_attempt stops retrying guest file, policy and lost-handle errors.
 # arguments defaults to an empty object; final_attempt defaults to false.
 # Sys::Virt does not expose virDomainQemuAgentCommand; use libvirt's CLI for it.
@@ -957,7 +956,7 @@ my ($output, $error);
 local $ENV{'LC_ALL'} = 'C';
 my $status = execute_command($cmd, undef, \$output, \$error);
 if ($status) {
-	# A disconnected or busy agent may become available as the guest boots.
+	# A busy or disconnected guest agent may become available during boot.
 	return undef
 		if (($status >> 8) == 124 || ($status >> 8) == 137 ||
 		    $status == 9 ||
@@ -983,7 +982,7 @@ if ($status) {
 	$error =~ s/[\x00-\x1f\x7f]+/ /g;
 	die "Guest identity lookup failed: $error\n";
 	}
-# Successful virsh calls must still return a bounded, valid agent response.
+# Check the guest agent reply's size and format even if virsh succeeded.
 die "Invalid guest agent response\n" if (length($output || '') > 16384);
 my $response = eval { convert_from_json($output) };
 die "Invalid guest agent response\n"
@@ -992,8 +991,8 @@ return $response;
 }
 
 # get_setup_host_key(self, uuid, [final_attempt]) reads the public identity. A
-# disconnected or busy agent returns undef. Missing files, blocked reads and
-# lost handles also return undef until final_attempt requests their diagnostic.
+# busy or disconnected guest agent returns undef. Missing files, blocked reads
+# and lost handles also return undef until final_attempt requests the error.
 # final_attempt defaults to false and does not disable transport retries.
 sub get_setup_host_key
 {
@@ -1001,7 +1000,7 @@ my ($self, $uuid, $final_attempt) = @_;
 my $opened = $self->setup_agent_command($uuid, 'guest-file-open',
 					{ path => '/var/log/qemu-ga/cloudmin-identity.json', mode => 'r' },
 					$final_attempt);
-# No open reply means preparation or the agent is still unavailable.
+# The identity file or guest agent may still be unavailable.
 return undef if (!$opened);
 my $handle = $opened->{'return'};
 die "Invalid guest identity handle\n"
@@ -1013,7 +1012,7 @@ my $ok = eval {
 						count => 4096 },
 					      $final_attempt);
 	if (!$read) {
-		# A guest reboot can close an open agent handle before its read.
+		# A reboot can invalidate the guest agent's file handle.
 		$pending = 1;
 		}
 	else {
@@ -1050,12 +1049,12 @@ die $error if (!$ok);
 return $pending ? undef : $identity->{'key'};
 }
 
-# read_guest_file(self, uuid, path, [limit]) Returns the file's bytes, or undef
-# if opening times out or the agent is unavailable. Missing files, read failures
-# and files larger than limit raise errors. limit defaults to 64 KiB. Closing a
-# valid opened handle is attempted after success or failure; close errors do not
-# replace the read result. Stop starting reads after 10 seconds; each agent call
-# has its own timeout.
+# read_guest_file(self, uuid, path, [limit]) returns file contents, or
+# undef if opening times out or the guest agent is unavailable. Missing
+# files, read failures and files larger than limit raise errors. The file
+# size limit defaults to 64 KiB. Always try to close a valid handle, even
+# after a failed read. Ignore close errors. Each guest agent call has its
+# own timeout. Do not start another read after 10 seconds.
 sub read_guest_file
 {
 my ($self, $uuid, $path, $limit) = @_;
@@ -1073,12 +1072,11 @@ die "Invalid guest file handle\n"
 my $bytes = '';
 my $ok = eval {
 	while (1) {
-		# Bound the whole read even if the agent keeps
-		# returning small chunks.
+		# Keep the deadline even if the guest agent
+		# returns only a few bytes at a time.
 		die "Guest file read timed out\n"
 			if (Time::HiRes::time() >= $deadline);
-		# Base64 and JSON must fit the agent command's
-		# 16 KiB response limit.
+		# Base64 and JSON must fit the guest agent's 16 KiB reply limit.
 		my $read = $self->setup_agent_command($uuid, 'guest-file-read',
 						      { handle => 0 + $handle,
 							count => 8192 }, 1);
@@ -1098,8 +1096,7 @@ my $ok = eval {
 			if (length($part) != $reply->{'count'});
 		$bytes .= $part;
 		die "Guest file is too large\n" if (length($bytes) > $limit);
-		# The agent reports the end of the file; an
-		# empty read also ends it.
+		# Stop when the guest agent reports EOF or returns no bytes.
 		last if ($reply->{'eof'} || !$reply->{'count'});
 		}
 	1;
@@ -1629,7 +1626,7 @@ return $pending;
 
 # complete_domain(self, domain, record, [skip_addresses]) Adds firmware, disks,
 # interfaces, console and address details read from the guest's XML and, when
-# running, from leases or the agent.
+# running, from leases or the guest agent.
 sub complete_domain
 {
 my ($self, $domain, $record, $skip_addresses) = @_;
@@ -1711,7 +1708,7 @@ my %writable = map { map { defined($_) ? ( $_ => 1 ) : () } $_->{'target'},
 my $info = eval { $domain->get_guest_info(2 | 8 | 16,
 					  0) };    # OS, HOSTNAME, FILESYSTEM
 my $error = $@;
-# Preserve the native agent error for the collector.
+# Preserve the original guest agent error for the collector.
 die $error if ($error);
 my @filesystems;
 my (%seen, $used, $total, $incomplete);
@@ -1737,8 +1734,8 @@ for my $i (0 .. ($info->{'fs.count'} || 0) - 1) {
 	# Read-only or unmapped disks are displayed but
 	# excluded from usage totals.
 	next if (grep { !$writable{$_} } @aliases);
-	# Partial or inconsistent agent measurements make the
-	# aggregate unavailable.
+	# Partial or inconsistent guest agent readings
+	# make the total unavailable.
 	if (!defined($fs{'used-bytes'}) || !($fs{'total-bytes'}) ||
 	    $fs{'used-bytes'} > $fs{'total-bytes'}) {
 		$incomplete = 1;
@@ -1770,15 +1767,13 @@ my ($self, $domain, $record, $skip_agent) = @_;
 my %seen;
 my @addresses;
 foreach my $source ( $ADDRESSES_AGENT, $ADDRESSES_LEASE, $ADDRESSES_ARP ) {
-	# A failed bounded health probe should not immediately
-	# query the agent again.
+	# Avoid a second guest agent query after a failed health check.
 	next if ($skip_agent && $source == $ADDRESSES_AGENT);
 	my @interfaces = eval { $domain->get_interface_addresses($source, 0) };
 	foreach my $interface (@interfaces) {
 		foreach my $entry (@{$interface->{'addrs'} || [ ]}) {
 			my $address = $entry->{'addr'} || next;
-			# Skip loopback and IPv6 link-local addresses
-			# reported by the agent.
+			# Skip loopback and IPv6 link-local addresses.
 			next if ($address =~ /^(?:127\.|::1$|fe80:)/i);
 			# A lease or ARP entry must not repeat an
 			# address already collected.
@@ -1796,8 +1791,8 @@ foreach my $source ( $ADDRESSES_AGENT, $ADDRESSES_LEASE, $ADDRESSES_ARP ) {
 			});
 			}
 		}
-	# Prefer any usable agent result; otherwise combine
-	# leases and ARP entries.
+	# Prefer addresses from the guest agent. Otherwise
+	# combine leases and ARP entries.
 	last if (@addresses && $source == $ADDRESSES_AGENT);
 	}
 return \@addresses;

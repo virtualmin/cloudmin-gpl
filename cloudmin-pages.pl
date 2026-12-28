@@ -2687,7 +2687,7 @@ $page .= ui_table_row($text{'vm_pool'}, ui_select('pool', $values{'pool'} || '',
 							    $_->{'name'}.' ('.nice_size_text($_->{'available'}).
 							    ')' ] } @{$options->{'pools'}} ]));
 if ($source->{'active'}) {
-	# TPM state requires shutdown; other guests can use agent preparation.
+	# TPM state requires shutdown. Other VMs can use the guest agent.
 	$page .= ui_table_row($text{'vm_clone_consistency'},
 			      ui_select('shutdown', $source->{'tpm'} ? 1 : 0,
 					[ $source->{'tpm'}
@@ -2859,7 +2859,7 @@ my $username = ($vm->{'cloudmin'} || { })->{'username'} || '';
 my $chooser = ui_textbox('username', $username, 30, 0, undef,
 			 'autocomplete="off" aria-label="'.
 			 quote_escape($text{'vm_password_username'}).'"');
-# Keep the picker available when agent file reads are blocked or unavailable.
+# Keep the picker usable if the guest agent cannot read the file.
 my @accounts = @{$accounts || [ ]};
 @accounts = ($username)
 	if (!@accounts && $username =~ /\A[a-z_][a-z0-9_.-]{0,31}\$?\z/i);

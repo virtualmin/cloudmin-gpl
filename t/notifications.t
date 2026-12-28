@@ -461,7 +461,7 @@ subtest 'Immediate test delivery' => sub {
 is(Cloudmin::NotificationSignals::percent(0, 100), 0, 'zero is measured');
 is(Cloudmin::NotificationSignals::percent(200, 100), 200, 'overcommit retained');
 is(Cloudmin::NotificationSignals::percent(50, 0), undef, 'zero total unknown');
-# One running guest with a failed agent supplies every guest signal.
+# Collect all signals from a running VM with an unavailable guest agent.
 my @rules = map { { id => $_, metric => $_, enabled => 1, scope => $vm } }
 	qw(cpu memory guest_down guest_agent filesystem);
 my $snapshot = { checked_at => 4000, interval => 10, vms => { $vm => {
@@ -474,13 +474,13 @@ my $snapshot = { checked_at => 4000, interval => 10, vms => { $vm => {
 my $obs = Cloudmin::NotificationSignals::observations(\@rules, $snapshot, 4000, { });
 is($obs->{cpu}->[0]->{value}, 95, 'CPU signal');
 is($obs->{memory}->[0]->{value}, 92, 'memory signal');
-is($obs->{guest_agent}->[0]->{value}, 1, 'failed agent signal');
+is($obs->{guest_agent}->[0]->{value}, 1, 'failed guest agent signal');
 is($obs->{guest_down}->[0]->{value}, 0, 'running guest is healthy');
 is($obs->{filesystem}->[0]->{value}, 97, 'guest filesystem signal');
 # Stale snapshots cannot establish health or extend a sustained duration.
 $obs = Cloudmin::NotificationSignals::observations(\@rules, $snapshot, 4100, { });
 is($obs->{cpu}->[0]->{value}, undef, 'stale cache does not accumulate duration');
-# Failed agent probes remain useful within the collector retry window.
+# Failed guest agent probes remain useful within the collector retry window.
 $snapshot->{vms}->{$vm}->{agent_checked_at} = 800;
 $obs = Cloudmin::NotificationSignals::observations(\@rules, $snapshot, 4000, { });
 is($obs->{guest_agent}->[0]->{value}, 1,
@@ -488,12 +488,12 @@ is($obs->{guest_agent}->[0]->{value}, 1,
 $snapshot->{vms}->{$vm}->{agent_checked_at} = 50;
 $obs = Cloudmin::NotificationSignals::observations(\@rules, $snapshot, 4000, { });
 is($obs->{guest_agent}->[0]->{value}, undef,
-	'agent results beyond the retry window pause the rule');
-# A powered-off guest has a power signal but no meaningful agent signal.
+	'guest agent results beyond the retry window pause the rule');
+# A stopped VM reports its power state but has no guest agent reading.
 $snapshot->{vms}->{$vm}->{state} = 'shutoff';
 $obs = Cloudmin::NotificationSignals::observations(\@rules, $snapshot, 4000, { });
 is($obs->{guest_down}->[0]->{value}, 1, 'stopped guest alerts independently');
-is($obs->{guest_agent}->[0]->{value}, undef, 'stopped guest cannot lose its agent');
+is($obs->{guest_agent}->[0]->{value}, undef, 'a stopped VM has no guest agent reading');
 # Retention removes events and receipts, never saved monitoring rules.
 $store->prune(4000000);
 is(scalar(@{events()}), 0, 'expired events and deliveries are removed');

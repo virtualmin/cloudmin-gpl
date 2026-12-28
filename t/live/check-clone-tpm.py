@@ -157,7 +157,8 @@ def command(domain, shell, body=None, check=True):
 
 # unlocked(domain) checks guest-agent access and decrypted data after boot.
 def unlocked(domain):
-    # Wait for first-boot setup before checking the agent and disk contents.
+    # Wait for first-boot setup before checking the
+    # guest agent and disk contents.
     command(domain, 'cloud-init status --wait >/dev/null')
     domain.agentSetResponseTimeout(3, 0)
     assert domain.guestInfo(libvirt.VIR_DOMAIN_GUEST_INFO_OS, 0)

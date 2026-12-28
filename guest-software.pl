@@ -212,8 +212,7 @@ sub service_unit
 {
 foreach my $name (@_) {
 	if ($name =~ /\*/) {
-		# SUSE can start a separate agent instance for
-		# each virtio channel.
+		# SUSE can start a separate guest agent for each virtio channel.
 		my ($code, $output) =
 			command([ 'systemctl', 'list-units', '--all',
 				  '--type=service', '--no-legend', '--plain',
@@ -255,8 +254,8 @@ if (!$had_rsa) {
 	my ($code) = command([ 'systemctl', 'try-reload-or-restart', $unit ]);
 	die "Cannot reload the guest SSH host keys\n" if ($code);
 	}
-# Several distributions disable agent file RPCs. Enable only the operations
-# needed to read the identity, without allowing guest-exec or file writes.
+# Some distributions disable guest agent file operations. Enable only those
+# needed to read the identity. Do not enable guest-exec or file writes.
 foreach my $path ( '/etc/sysconfig/qemu-ga', '/etc/sysconfig/qemu-guest-agent',
 		   '/etc/qemu/qemu-ga.conf' ) {
 	next if (!-f $path);
@@ -264,13 +263,13 @@ foreach my $path ( '/etc/sysconfig/qemu-ga', '/etc/sysconfig/qemu-guest-agent',
 	my $new = agent_policy($old);
 	write_file($path, $new) if ($old ne $new);
 	}
-# Publish this public record in the agent's own log directory, whose standard
-# SELinux label permits reads without granting access to other guest files.
+# Use the guest agent's log directory for this public record. Its SELinux label
+# permits reads without granting access to other guest files.
 local $DIRECTORY = $IDENTITY_DIRECTORY;
 make_path($DIRECTORY, { mode => 0700 });
 save('cloudmin-identity.json', { uuid => $config->{'uuid'}, key => $public });
 if (-e '/sys/fs/selinux/enforce') {
-	# Restore the standard agent label only on guests that use SELinux.
+	# Restore the guest agent's standard label only when SELinux is active.
 	my $restorecon = executable('restorecon') ||
 			 die "Cannot label the guest public identity\n";
 	my ($code) =
@@ -278,7 +277,7 @@ if (-e '/sys/fs/selinux/enforce') {
 			  "$DIRECTORY/cloudmin-identity.json" ]);
 	die "Cannot label the guest public identity\n" if ($code);
 	}
-# Apply policy changes using the distribution's actual agent service name.
+# Apply policy changes using the distribution's guest agent service name.
 my $agent =
 	service_unit('qemu-guest-agent.service', 'qemu-ga.service',
 		     'qemu-ga@*.service') ||

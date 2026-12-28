@@ -185,8 +185,9 @@ for my $event ( Sys::Virt::Domain::EVENT_ID_LIFECYCLE(),
 				$dirty{$id} = 1;
 				$generation{$id}++;
 				$cache->invalidate($id);
-				# Boot, stop and agent changes can invalidate
-				# old DHCP or agent addresses.
+				# Boot, shutdown or a guest agent state
+				# change can invalidate addresses from
+				# DHCP or the guest agent.
 				delete($cache->{'vms'}->{$id}->{'addresses'})
 					if ($cache->{'vms'}->{$id});
 				}));
@@ -502,8 +503,7 @@ $server->watch_readable($response, sub {
 		my ($id, $version) = @$pending;
 		# Ignore a reply collected before a lifecycle or device event.
 		if ($version == ($generation{$id} || 0)) {
-			# Health replies update the agent, SSH and
-			# console capabilities.
+			# Refresh guest agent, SSH and console status.
 			$cache->checked($id, $result, time());
 			}
 		$pending = undef;

@@ -104,9 +104,9 @@ $leases->checked('dhcp',
 		 100);
 $leases->message($overview);
 $leases->refresh_addresses([ 'dhcp' ],
-			   sub { die 'Agent-only address must be retained' });
+			   sub { die 'Keep the address reported by the guest agent' });
 ok(!defined($leases->message($overview)),
-   'host refresh retains agent-only static addresses');
+   'host refresh retains static addresses from the guest agent');
 
 # Pending differences travel through the cache and clear when inventory matches.
 my $changes = { cpu_limit => { running => 2, saved => 3 } };

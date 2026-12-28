@@ -241,8 +241,8 @@ def check_operations(
 
     try:
         if not skip_snapshots:
-            # Prepared snapshots need an agent; minimal cloud images may
-            # omit it.
+            # Minimal cloud images may lack the guest agent
+            # needed for prepared snapshots.
             command(
                 guest,
                 'if ! command -v qemu-ga >/dev/null; then '
@@ -253,8 +253,8 @@ def check_operations(
                 timeout=300,
             )
             command(guest, 'echo before > /root/cloudmin-lvm-marker; sync')
-            # Wait for the agent to answer before requesting a
-            # prepared snapshot.
+            # Wait for the guest agent to answer before
+            # requesting a prepared snapshot.
             deadline = time.monotonic() + 120
             while True:
                 try:

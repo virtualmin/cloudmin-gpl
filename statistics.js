@@ -1617,13 +1617,11 @@
             // Guest filesystem gaps may need a separate explanation from
             // collector gaps.
             if (!host) {
-                // Agent gaps that coincide with collector gaps are
-                // already reported.
+                // Exclude gaps in guest agent readings already explained by a
+                // collector outage.
                 const agent = gaps(rows, "filesystem_total", minimum).filter(
                     ([a, b]) => !collector.some(([c, d]) => a < d && b > c)
                 );
-                // List agent-only gaps after excluding those already attributed
-                // to collection.
                 if (agent.length)
                     messages.push(
                         gapNotice(agent, labels.gap_agent, labels, withDate)

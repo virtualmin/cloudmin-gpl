@@ -383,8 +383,8 @@ def render(cookies, path, screenshot, points):
             evaluate(
                 'document.querySelector(".cloudmin-snapshots-page").style.width = ""'
             )
-            # A missing agent defaults to shutdown; the visible warning and
-            # submitted mode must follow the actual checkbox in either theme.
+            # Without a guest agent, shutdown is the default. The warning and
+            # submitted mode must follow the checkbox in either theme.
             evaluate(
                 'document.querySelector(".cloudmin-snapshot-history a[href*=\\"view=create\\"]").click()'
             )
@@ -399,7 +399,7 @@ def render(cookies, path, screenshot, points):
             ), 'Shutdown must start selected'
             assert evaluate(
                 '!!document.querySelector(".alert-warning .fa-exclamation-triangle, .alert-warning .ui_alert_icon svg")'
-            ), 'Missing agent needs an orange alert with an icon'
+            ), 'Missing guest agent needs an orange alert with an icon'
             assert (
                 evaluate('document.querySelector("input[name=mode]").value')
                 == 'prepared'
@@ -704,8 +704,8 @@ try:
         assert 'Before upgrade &lt;test&gt;' in request(
             '/server-manager/snapshots.cgi'
         )
-        # A firmware-only guest has no agent; explicitly exercise the API's live
-        # unprepared mode to obtain libvirt's real disk-snapshot state.
+        # The firmware-only VM has no guest agent. Request an unprepared live
+        # snapshot to get libvirt's disk-snapshot state.
         guest.create()
         form = Inputs(request(path + '&view=create')).values
         form['label'] = 'After upgrade'

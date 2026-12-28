@@ -744,7 +744,7 @@ try:
         # has run.
         wait_for(
             'document.querySelector("[data-vm-field=agent]").textContent === "Not responding or not installed"',
-            'Diskless guest invents agent readiness',
+            'Diskless VM incorrectly reports a responding guest agent',
         )
         assert (
             evaluate(
@@ -763,7 +763,7 @@ try:
             'Power status did not refresh after resume',
         )
         print(
-            'PASS: live power/agent/SSH status and automatic suspend/resume updates',
+            'PASS: live power, guest agent and SSH status and automatic suspend/resume updates',
             flush=True,
         )
 

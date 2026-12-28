@@ -210,8 +210,8 @@
                 r.memory_bytes ??
                 (vm?.memory_kib == null ? null : vm.memory_kib * 1024);
             const used = guest.filesystem_used_bytes;
-            // Agent totals may not match attached capacity; do not invent
-            // a ratio.
+            // Hide the percentage if the guest agent reports more usage than
+            // the attached disks can hold.
             const diskPercent =
                 vm?.active && capacity > 0 && used != null && used <= capacity
                     ? Math.round((used / capacity) * 1000) / 10
@@ -328,7 +328,7 @@
                 config.filesystems[state];
         }
 
-        // details(record) distinguishes power, agent and SSH evidence.
+        // details(record) separates power, guest agent and SSH status.
         function details(record) {
             const vm = record?.vm,
                 health = record?.health;

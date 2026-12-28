@@ -106,17 +106,17 @@ my ($agent_down, @reads);
 	# get_domain_addresses(self, domain, record, [skip_agent])
 	# returns host evidence.
 	*WebminAdapter::get_domain_addresses = sub {
-		# Agent data must never serve as independent
-		# confirmation of its own report.
+		# An address reported by the guest agent cannot confirm itself.
 		die "Guest agent must be skipped\n" if (!$_[3]);
 		return \@host_addresses;
 		};
 	# read_guest_file(self, uuid, path, [limit]) returns a fixture file,
-	# undef while the agent is down, or dies for a missing file.
+	# undef while the guest agent is down, or dies for a missing file.
 	# The optional limit is ignored by this stub.
 	*WebminAdapter::read_guest_file = sub {
 		push(@reads, $_[2]);
-		# Model an unavailable agent without a file-specific error.
+		# Model an unavailable guest agent
+		# without a file-specific error.
 		return undef if ($agent_down);
 		# A missing file must not prevent trying other certificates.
 		die "Guest identity lookup failed\n"
@@ -285,7 +285,7 @@ is(vm_webmin_url($vm), '/prefix/servers/link.cgi/'.$server->{'id'}.'/',
    'URL uses the native proxy and Webmin prefix');
 is_deeply(\@reads, [ ], 'checking the setup does not contact the guest agent');
 
-# Opening refreshes pins from the agent. An unchanged pin needs no write.
+# Opening refreshes pins from the guest agent. An unchanged pin needs no write.
 my $proxy_url = '/prefix/servers/link.cgi/'.$server->{'id'}.'/';
 # saved() reads the current fixture server's stored fingerprints.
 my $saved = sub { vm_webmin_server($uuid)->{'sslfingerprint'} };
@@ -348,23 +348,26 @@ is(scalar(@calls), $pin_writes + 1, 'the change is saved exactly once');
 	ok(!grep({ /\.key\z|relative|other/ } @reads),
 	   'keys, relative paths and other domains are never read');
 	}
-# An unavailable agent leaves the saved pin in force without another write.
+# An unavailable guest agent leaves the saved pin in
+# force without another write.
 $agent_down = 1;
 $pin_writes = scalar(@calls);
 is(vm_webmin_url($vm, undef, undef, 1), $proxy_url,
-   'a saved fingerprint still opens the proxy without the agent');
-is(scalar(@calls), $pin_writes, 'nothing is saved without the agent');
+   'a saved fingerprint still opens the proxy without the guest agent');
+is(scalar(@calls), $pin_writes, 'nothing is saved without the guest agent');
 {
-	# Without either an agent response or a saved pin, opening must fail.
+	# Without either a guest agent response or a
+	# saved pin, opening must fail.
 	local $servers{$server->{'id'}}->{'sslfingerprint'};
 	ok(!eval { vm_webmin_url($vm, undef, undef, 1); 1 },
-	   'a guest never verified is not opened without the agent');
+	   'an unverified VM requires the guest agent');
 	like($@, qr/open Webmin directly/,
 	     'the refusal offers the direct link');
 	}
 $agent_down = 0;
 {
-	# An older entry gains a pin when the agent can supply its certificate.
+	# An older entry gains a pin when the guest agent
+	# can supply its certificate.
 	local $servers{$server->{'id'}}->{'sslfingerprint'};
 	is(vm_webmin_url($vm, undef, undef, 1), $proxy_url,
 	   'an earlier entry opens after its first verification');
@@ -383,7 +386,7 @@ is(vm_webmin_server($uuid)->{'ip'}, '192.0.2.5',
 is(scalar(@calls), $writes, 'viewing a change performs no native writes');
 is_deeply(\%change,
 	  { old => '192.0.2.5', new => '192.0.2.6', source => 'unverified' },
-	  'warning distinguishes agent data from host evidence');
+	  'warning distinguishes guest agent data from host evidence');
 
 # Only the guest's saved static IP or a lease for its MAC supports the report.
 for my $entry (

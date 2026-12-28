@@ -93,14 +93,14 @@ unlike(show_snapshots_page($data, '', { }),
 	like($html, qr/name=['"]mode['"][^>]*value=['"]prepared/,
 	     'live creation requires preparation');
 	like($html, qr/Shut down before taking snapshot/,
-	     'clean shutdown is available without an agent');
+	     'clean shutdown is available without a guest agent');
 	like($html,
 	     qr/<input\b(?=[^>]*name=['"]shutdown['"])(?=[^>]*\schecked(?:\s|=|>))[^>]*>/,
 	     'clean shutdown is selected on first opening');
 	like($html, qr/type=['"]submit[^>]*>.*name=['"]shutdown/s,
 	     'shutdown choice follows the standard create submit');
 	like($html, qr/class="[^"]*alert-warning/,
-	     'missing agent explanation is an orange alert');
+	     'missing guest agent explanation is an orange alert');
 	like($html,
 	     qr/<div\b(?=[^>]*id="snapshot-unprepared-warning")(?=[^>]*hidden)[^>]*>/,
 	     'power-loss warning is initially hidden');

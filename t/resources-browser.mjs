@@ -384,7 +384,8 @@ try {
         const wrapper = document.createElement('table'); wrapper.className = 'wrapper';
         table.replaceWith(wrapper); wrapper.insertRow().insertCell().append(table);
         window.cloudminStatusInit();`);
-    // Empty tables and their hints stay hidden before the first agent reply.
+    // Empty tables and their hints stay hidden before
+    // the first guest agent reply.
     const filesystemHidden = () =>
         evaluate(`document.querySelector('[data-vm-filesystems]').hidden`);
     const filesystemMessage = () =>
@@ -481,7 +482,7 @@ try {
     assert.equal(
         await filesystemHidden(),
         false,
-        'agent data reveals the table and hint'
+        'guest agent data reveals the table and hint'
     );
     await reply();
     assert.equal(
@@ -535,7 +536,7 @@ try {
     assert.equal(
         await filesystemHidden(),
         false,
-        'a later agent report restores the table'
+        'a later guest agent report restores the table'
     );
     record.resources = {};
     record.guest = {error: 1};
@@ -549,7 +550,11 @@ try {
         ),
         false
     );
-    assert.equal(await filesystemHidden(), true, 'agent errors hide the table');
+    assert.equal(
+        await filesystemHidden(),
+        true,
+        'guest agent errors hide the table'
+    );
     assert.match(await filesystemMessage(), /responding guest agent/);
     record.guest = guest;
     await reply();

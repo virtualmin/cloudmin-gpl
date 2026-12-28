@@ -31,7 +31,7 @@ foreach my $command (keys %commands) {
 	chmod(0700, "$dir/$command") || die $!;
 	}
 
-# Agent SSH permissions must be prepared even without initial SSH keys.
+# Guest agent SSH permissions must be prepared even without initial SSH keys.
 for my $auth (qw(password keys)) {
 	my $seed = Cloudmin::VMs::seed_data({ username => 'fixture',
 					      auth_type => $auth,
@@ -60,12 +60,13 @@ for my $auth (qw(password keys)) {
 		my $log = -e "$dir/log" ? read_file_contents("$dir/log") : '';
 		is($status == 0 ? 1 : 0, $failure ? 0 : 1,
 		   "$auth: $name policy result");
-		# Unsupported policies must not block ordinary agent startup.
+		# Unsupported policies must not block
+		# ordinary guest agent startup.
 		if ($missing) {
 			unlike($log, qr/policy/,
 			       "$auth: absent SELinux policy is skipped");
 			like($log, qr/agent start/,
-			     "$auth: agent still starts");
+			     "$auth: guest agent still starts");
 			}
 		elsif ($failure) {
 			# Do not report successful setup when the
@@ -78,7 +79,7 @@ for my $auth (qw(password keys)) {
 			# persistently, before startup.
 			is($log,
 			   "policy -P virt_qemu_ga_manage_ssh on\nagent start qemu-guest-agent.service\n",
-			   "$auth: SSH permission is ready before the agent starts");
+			   "$auth: SSH permission is ready before the guest agent starts");
 			}
 		}
 	}

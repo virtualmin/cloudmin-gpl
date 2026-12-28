@@ -300,14 +300,14 @@ SKIP: {
 		}
 
 		# get_setup_host_key(self, uuid, [final_attempt]) emulates
-		# agent identity reads.
+		# guest agent identity reads.
 		sub get_setup_host_key
 		{
 		if ($_[0]->{'agent_denied'}) {
 			# At the boot deadline, policy failures must
 			# stop rather than retry.
 			Test::More::ok($_[2],
-				       'expired boot window requests the final agent diagnostic');
+				       'expired boot window requests the final guest agent diagnostic');
 			die "Guest identity lookup failed: guest-file-open has been disabled\n";
 			}
 		return 'ssh-rsa Zml4dHVyZQ==';
@@ -335,10 +335,10 @@ SKIP: {
 				$request->{'uuid'}); 1 },
 			'guest setup does not reserve virtual machine controls');
 		Test::More::is($request->{'address'}, '192.0.2.5',
-			       'worker tries static address without agent or lease');
+			       'worker tries static address without a guest agent or lease');
 		Test::More::is($request->{'host_public_key'},
 			       'ssh-rsa Zml4dHVyZQ==',
-			       'SSH uses the saved agent-verified host key');
+			       'SSH uses the saved host key verified through the guest agent');
 		$self->{'calls'}++;
 		$options{'started'}->('f' x 32);
 		# A cancel request stops the fixture instead of
@@ -447,8 +447,8 @@ SKIP: {
 			'software:'.$id,
 			'SQLite reservation matches the durable record');
 		$db->disconnect();
-		# Expire only the boot window so denied agent reads
-		# get a final diagnostic.
+		# Expire only the boot window so denied guest agent reads get a
+		# final diagnostic.
 		$jobs->update($id,
 			      sub {
 				$_[0]->{'resources'}->{'software_deadline'} =

@@ -575,7 +575,7 @@ ok(!$user->{'ssh_pwauth'} && $user->{'disable_root'},
 is($user->{'users'}->[0]->{'ssh_authorized_keys'}->[0], $key,
    'public key is preserved');
 
-# Plain and software-enabled guests both need the agent, without duplicates.
+# Install the guest agent once per VM, with or without software setup.
 for my $software ( 'none', 'virtualmin-gpl' ) {
 	my $seed =
 		Cloudmin::VMs::seed_data({ %$r, software => $software },
@@ -585,7 +585,7 @@ for my $software ( 'none', 'virtualmin-gpl' ) {
 	is_deeply($config->{'packages'}, [ 'qemu-guest-agent' ],
 		  "$software installs the guest agent once");
 	like($config->{'runcmd'}->[0]->[2], qr/exec systemctl start/,
-	     "$software starts the agent before optional software setup");
+	     "$software starts the guest agent before optional software setup");
 	ok($software ne 'none' || !exists($config->{'write_files'}),
 	   'plain guests need no software helper or guest RPC policy changes');
 	}

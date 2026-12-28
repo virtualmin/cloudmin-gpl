@@ -80,8 +80,8 @@ use Cloudmin::Libvirt;
 	push(@{$_[0]->{'timeouts'}}, $_[1]);
 	}
 
-	# get_guest_info(self, types, flags) supplies a responding
-	# or unavailable agent.
+	# get_guest_info(self, types, flags) supplies a responding or
+	# unavailable guest agent.
 	sub get_guest_info
 	{
 	$_[0]->{'agent_calls'}++;
@@ -376,14 +376,14 @@ is_deeply([ map { $_->{'address'} } @{$addressed->[1]->{'addresses'}} ],
 	  [ '192.0.2.10', '2001:db8::10' ],
 	  'overview inventory includes guest-agent IPv4 and IPv6');
 is_deeply($running->{'address_calls'}, [ 1 ],
-	  'an agent response does not require fallback queries');
+	  'a guest agent response does not require fallback queries');
 is_deeply($addressed->[0]->{'addresses'}, [ ],
 	  'stopped guest has no reported addresses');
 ok(!$stopped->{'address_calls'},
    'stopped guest is not queried for old addresses');
 
-# Guests without an agent still expose DHCP addresses without
-# duplicate ARP entries.
+# VMs without a guest agent still expose DHCP addresses
+# without duplicate ARP entries.
 $running->{'address_errors'} = { 1 => 1 };
 $addressed = $adapter->list_domains(0, 1);
 is_deeply([ map { $_->{'address'} } @{$addressed->[1]->{'addresses'}} ],
@@ -504,26 +504,26 @@ ok(!defined(Cloudmin::Libvirt::extract_graphics('<devices/>')),
 $running->{'address_calls'} = [ ];
 my $health = $adapter->get_guest_status($running->{'uuid'});
 is($health->{'agent'}, 'responding',
-   'agent health requires an actual guest reply');
+   'guest agent status requires a reply');
 ok(!@{$running->{'timeouts'} || [ ]},
-   'status reads do not change the shared domain agent timeout');
+   'status reads do not change the shared guest agent timeout');
 $running->{'agent_error'} = 1;
 $running->{'address_calls'} = [ ];
 $health = $adapter->get_guest_status($running->{'uuid'});
 is($health->{'agent'}, 'unavailable',
-   'agent failure is not called booting or ready');
+   'failed guest agent check reports unavailable');
 ok(!grep({ $_ == 1 } @{$running->{'address_calls'}}),
-   'failed agent is not queried again for addresses');
+   'failed guest agent is not queried again for addresses');
 my $calls = $stopped->{'agent_calls'} || 0;
 $health = $adapter->get_guest_status($stopped->{'uuid'});
 is($stopped->{'agent_calls'} || 0, $calls,
-   'stopped guests cause no agent query');
+   'stopped VMs skip the guest agent check');
 is_deeply($health->{'addresses'}, [ ],
 	  'stopped guests never retain stale leases');
 $running->{'address_calls'} = [ ];
 $adapter->get_domain($running->{'uuid'}, 1);
 is_deeply($running->{'address_calls'}, [ ],
-	  'initial details render without waiting on agent addresses');
+	  'initial details render without waiting on guest agent addresses');
 # Empty, enabled bridges are usable before a guest supplies carrier.
 {
 	require File::Temp;

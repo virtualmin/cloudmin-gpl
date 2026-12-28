@@ -149,7 +149,7 @@ my $ok = eval { collect_domain($domain); 1 };
 # A complete read replaces inventory without disturbing a healthy rate baseline.
 return if $ok;
 my $error = $@;
-# Old mappings and pending agent results must not survive a failed refresh.
+# Clear stale mappings and pending guest agent results after a failed refresh.
 # Invalidate once per outage, then retry this guest on the next sampling tick.
 $sampler->invalidate($id, $wall, 'unavailable', 'Guest inventory unavailable')
 	if delete $vms{$id};

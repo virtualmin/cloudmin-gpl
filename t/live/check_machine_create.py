@@ -773,7 +773,8 @@ try:
             'Generated user and network data pass cloud-init schema validation',
             flush=True,
         )
-        # Plain cloud-image creation must install and start the agent itself.
+        # Plain cloud-image creation must install and
+        # start the guest agent itself.
         agent = json.loads(
             subprocess.check_output(
                 [
@@ -904,7 +905,8 @@ try:
                 'Virtualmin GPL installed; private request and installer removed',
                 flush=True,
             )
-        # Agent-only addresses arrive through the shared live channel.
+        # Addresses known only to the guest agent arrive
+        # through the live channel.
         if args.guest_agent:
             setup = (
                 'ip address add 192.0.2.77/32 dev "$(ip -4 route show default | '
@@ -937,14 +939,14 @@ try:
                         record = update.get('changed', {}).get(vm['uuid'], {})
                         addresses = record.get('vm', {}).get('addresses', [])
                         # The synthetic address proves this subscription
-                        # received agent data.
+                        # received guest agent data.
                         if any(a['address'] == '192.0.2.77' for a in addresses):
                             break
-                    # Exhausting the poll loop means no agent-only address
-                    # reached the page.
+                    # The page received no address from the
+                    # guest agent before the timeout.
                     else:
                         raise AssertionError(
-                            'Agent address missing from ' + identity
+                            'Guest agent address missing from ' + identity
                         )
             finally:
                 sock.close()

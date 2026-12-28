@@ -10,7 +10,7 @@ our ($module_root_directory, %access);
 $module_root_directory = "$Bin/..";
 require "$module_root_directory/cloudmin-lib.pl";
 
-# Guest files are read through bounded agent file operations.
+# Read guest files through the guest agent with a timeout.
 my $uuid = '11111111-2222-4333-8444-555555555555';
 my $adapter = Cloudmin::Libvirt->new(readonly => 0);
 my (@calls, @replies, $open_error);
@@ -29,7 +29,7 @@ my (@calls, @replies, $open_error);
 		return shift(@replies) if ($command eq 'guest-file-read');
 		return { return => { } };
 		};
-	# chunk(bytes, eof) encodes one agent file-read response.
+	# chunk(bytes, eof) encodes one guest agent file-read response.
 	my $chunk =
 		sub { my ($bytes, $eof) =
 			@_; { return =>
@@ -40,12 +40,12 @@ my (@calls, @replies, $open_error);
 						      1) );
 	is($adapter->read_guest_file($uuid, '/etc/passwd'),
 	   "root:x:0:0:root:/root:/bin/bash\n",
-	   'chunks are joined until the agent reports the end');
+	   'chunks are joined until the guest agent reports the end');
 	is_deeply([ map { $_->[0] } @calls ],
 		  [
 			  qw(guest-file-open guest-file-read guest-file-read guest-file-close) ], 'handle is closed after reading');
 	is($calls[1]->[1]->{'count'}, 8192,
-	   'encoded chunks fit the agent reply limit');
+	   'encoded chunks fit the guest agent reply limit');
 	is_deeply($calls[0]->[1], { path => '/etc/passwd', mode => 'r' },
 		  'file is opened read-only');
 	ok($calls[0]->[2],
@@ -88,11 +88,12 @@ my (@calls, @replies, $open_error);
 		is($calls[-1]->[0], 'guest-file-close',
 		   'timed-out reads close the handle');
 		}
-	# An unavailable agent never returned a handle that could be closed.
+	# An unavailable guest agent never returned a
+	# handle that could be closed.
 	$open_error = 1;
 	@calls = ();
 	is($adapter->read_guest_file($uuid, '/etc/passwd'), undef,
-	   'a disconnected agent yields no file');
+	   'a disconnected guest agent yields no file');
 	is(scalar(@calls), 1, 'nothing is closed when opening failed');
 	}
 
@@ -119,7 +120,7 @@ is_deeply(login_accounts($passwd, 'missing'),
 	  'absent preferences are ignored');
 is_deeply(login_accounts(undef), [ ], 'no passwd text gives no accounts');
 
-# Pages get the guest list only for sessions allowed to use the agent channel.
+# Only sessions with guest agent access can list accounts inside the VM.
 my $vm = { uuid => $uuid, cloudmin => { username => 'cloudmin' } };
 {
 	no warnings qw(redefine once);
@@ -140,7 +141,7 @@ my $vm = { uuid => $uuid, cloudmin => { username => 'cloudmin' } };
 	is_deeply(guest_login_accounts($vm),
 		  [ qw(cloudmin deploy noshell root) ],
 		  'writable sessions list guest accounts');
-	ok($writable, 'agent file reads use the writable adapter');
+	ok($writable, 'guest agent file reads use the writable adapter');
 	# Password and SSH rendering share one lookup without
 	# persisting the cache.
 	{
@@ -160,7 +161,7 @@ my $vm = { uuid => $uuid, cloudmin => { username => 'cloudmin' } };
 	is(guest_login_accounts({ %$vm, state => 'shutoff' }), undef,
 	   'stopped guests use manual entry');
 	is($reads - $before, 1,
-	   'stopped guest discovery never calls the agent');
+	   'discovery skips the guest agent on a stopped VM');
 	# read_guest_file(self, id, path, limit) models
 	# disabled file operations.
 	local *Cloudmin::Libvirt::read_guest_file =
@@ -177,13 +178,15 @@ my $vm = { uuid => $uuid, cloudmin => { username => 'cloudmin' } };
 		is($reads - $before, 1,
 		   'failed discovery is not repeated for the second tab');
 		}
-	# read_guest_file(self, id, path, limit) models a disconnected agent.
+	# read_guest_file(self, id, path, limit) models a
+	# disconnected guest agent.
 	local *Cloudmin::Libvirt::read_guest_file = sub { undef };
 	is(guest_login_accounts($vm), undef,
-	   'a disconnected agent falls back quietly');
-	# Assignment to a guest does not grant the write-capable agent channel.
+	   'a disconnected guest agent returns no account list');
+	# Assignment to a guest does not grant the
+	# write-capable guest agent channel.
 	%access = ( admin => 0, vms => $uuid );
 	is(guest_login_accounts($vm), undef,
-	   'delegated sessions never open the agent channel');
+	   'delegated sessions never open the guest agent channel');
 	}
 done_testing();

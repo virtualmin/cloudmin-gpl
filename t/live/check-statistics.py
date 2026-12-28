@@ -1718,8 +1718,8 @@ def browser(cookies, theme, guest):
                         theme,
                         flush=True,
                     )
-                # Agent-capable fixtures must render at least one filesystem
-                # usage bar.
+                # VMs with a guest agent must show at least
+                # one filesystem usage bar.
                 if owner != 'host' and args.require_filesystems:
                     wait('document.querySelector(".cloudmin-statistics-mount")')
                 check_refresh_scroll()
@@ -1733,8 +1733,8 @@ def browser(cookies, theme, guest):
                 if owner == 'host':
                     check_host_readings()
                 else:
-                    # Missing agent readings need an explanation instead of
-                    # empty bars.
+                    # Missing guest agent readings need an
+                    # explanation instead of empty bars.
                     check_filesystem_empty()
                 check_device_selector(owner)
                 # A longer history range must remain usable before testing
@@ -1955,9 +1955,8 @@ for theme in ('authentic-theme', 'gray-theme'):
             row['values']['memory_allocated'] is not None
             for row in vm['series']
         )
-        # Agent-capable fixtures must reach both the live cache and stored
-        # charts. This catches a collector using libvirt's forbidden
-        # read-only connection.
+        # Guest agent readings must reach both the live cache and stored charts.
+        # This catches collectors using a read-only libvirt connection.
         if args.require_filesystems:
             deadline = time.monotonic() + 150
             while True:
@@ -1967,8 +1966,8 @@ for theme in ('authentic-theme', 'gray-theme'):
                     and row['values']['filesystem_used'] is not None
                     for row in vm['series']
                 )
-                # Require the agent reading in both the live cache and persisted
-                # chart data.
+                # Require the guest agent reading in both the live cache and
+                # persisted chart data.
                 if (
                     guest.get('filesystem_total_bytes', 0) > 0
                     and guest.get('filesystem_used_bytes') is not None

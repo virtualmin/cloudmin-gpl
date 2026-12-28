@@ -57,7 +57,7 @@ def state(name, wanted, timeout=180):
     raise AssertionError(f'{name} did not become {wanted}')
 
 
-# guest_ready(uuid) waits for an agent or SSH before testing shutdown.
+# guest_ready(uuid) waits for a guest agent or SSH before testing shutdown.
 def guest_ready(uuid):
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
@@ -84,7 +84,7 @@ def guest_ready(uuid):
                     pass
         time.sleep(2)
     raise AssertionError(
-        'Fixture guest did not expose its agent or SSH service'
+        'Neither the guest agent nor SSH responded'
     )
 
 

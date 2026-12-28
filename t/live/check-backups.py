@@ -150,7 +150,8 @@ def agent():
     guest.agentSetResponseTimeout(2, 0)
     while time.monotonic() < deadline:
         try:
-            # A successful transport alone does not prove the agent is ready.
+            # A successful transport alone does not prove
+            # the guest agent is ready.
             if guest.guestInfo(libvirt.VIR_DOMAIN_GUEST_INFO_OS, 0):
                 return
         except libvirt.libvirtError:
@@ -213,7 +214,8 @@ try:
         ['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)],
         check=True,
     )
-    # Guest-local key access and the agent enable boot and live-backup checks.
+    # Guest-local key access and the guest agent enable
+    # boot and live-backup checks.
     user = {
         'package_update': True,
         'packages': ['qemu-guest-agent'],

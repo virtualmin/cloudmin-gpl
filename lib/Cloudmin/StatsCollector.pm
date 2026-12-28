@@ -138,8 +138,7 @@ if ($guest && !$guest->{error} &&
 		@{
 			$guest}{qw(filesystem_total_bytes filesystem_used_bytes)};
 	}
-# An expired or failed agent probe cannot remain visible as
-# current filesystem data.
+# Discard filesystem readings if the guest agent check fails or expires.
 else { $guest = undef; }
 my %counters;
 # Stopped guests cannot supply a running CPU counter.

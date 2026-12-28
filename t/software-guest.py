@@ -207,7 +207,7 @@ class SoftwareTests(unittest.TestCase):
         self.assertEqual(json.loads(output)['unit'], 'ssh.service')
 
     # test_prepare_service_failure(self) must not accept unapplied SSH or
-    # agent changes.
+    # guest agent changes.
     def test_prepare_service_failure(self):
         for failure in ('try-reload-or-restart', 'restart'):
             output = self.invoke(

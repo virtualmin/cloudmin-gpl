@@ -211,13 +211,13 @@ for my $case (
 	is($saved->{'submitted'}->{'username'}, $case->[1],
 	   'reset API receives the chosen account');
 	}
-# A stopped guest or unavailable agent must produce an error, not a success URL.
+# Password resets must fail on a stopped VM or an unavailable guest agent.
 foreach my $failure ( 'Guest agent is not responding',
 		      'Virtual machine must be running' ) {
 	$result = submit('reset_password', '', "$failure\n");
 	like($result->{'error'},
 	     qr{Cannot reset guest password: \Q$failure\E},
-	     'reset reports a stopped guest or unavailable agent');
+	     'reset reports a stopped VM or unavailable guest agent');
 	is($result->{'url'}, '',
 	   'failed reset never redirects as successful');
 	}
@@ -235,10 +235,10 @@ foreach my $failure ( 'Guest agent is not responding',
 						      'EditorInventory'); };
 	# get_domain(self, uuid, [skip_addresses]) returns the guest fixture.
 	local *EditorInventory::get_domain = sub { return $vm; };
-	# get_guest_status(self, uuid) catches agent probes made
-	# while opening the form.
+	# get_guest_status(self, uuid) catches guest agent probes made while
+	# opening the form.
 	local *EditorInventory::get_guest_status =
-		sub { die "Unexpected agent probe"; };
+		sub { die "Unexpected guest agent probe"; };
 	# is_readonly_mode() lets each request test Webmin's write veto.
 	local *main::is_readonly_mode = sub { $readonly; };
 	# get_image_jobs() supplies form tokens without opening a job store.
@@ -274,8 +274,8 @@ foreach my $failure ( 'Guest agent is not responding',
 	local *main::show_vm_password_reset_form =
 		sub { return 'Password form'; };
 	# open_reset([fields]) runs a GET; fields defaults to {} and overrides
-	# the input. No API settings or agent calls are permitted
-	# while opening the form.
+	# the input. No API settings or guest agent calls are permitted while
+	# opening the form.
 	my $open_reset = sub {
 		my ($fields) = @_;
 		local %in =
@@ -296,13 +296,12 @@ foreach my $failure ( 'Guest agent is not responding',
 		$error = '' if (ref($error) eq 'EditorExit');
 		return { error => $error, output => $output };
 		};
-	# Agent readiness and power state affect submission,
-	# not access to the form.
+	# Check the guest agent and power state only when submitting the form.
 	foreach my $state (qw(shutoff running paused)) {
 		$vm->{'state'} = $state; $vm->{'active'} = $state ne 'shutoff';
 		my $page = $open_reset->();
 		is($page->{'error'}, '',
-		   "$state guest opens reset form without an agent query");
+		   "$state guest opens reset form without a guest agent query");
 		is($page->{'output'}, 'Password form', 'form is rendered');
 		}
 	# A reset grant permits POSTs for the assigned VM only,

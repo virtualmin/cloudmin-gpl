@@ -101,8 +101,8 @@ sub vm_webmin_fingerprints
 {
 my ($uuid, $host, $address) = @_;
 my $adapter = get_libvirt(1);
-# read(path) reads at most 256 KiB through this guest's agent. Return an empty
-# string on failure so other configured certificate files can still be tried.
+# read(path) reads up to 256 KiB through the guest agent. Return an empty string
+# on failure so the next certificate file can still be tried.
 my $read = sub {
 	return eval { $adapter->read_guest_file($uuid, $_[0], 262144) } // '';
 	};
@@ -138,9 +138,9 @@ return @fingerprints;
 }
 
 # vm_webmin_pin(vm, server) refreshes the server record's certificate pins
-# through the VM's guest agent. Keep saved pins if the agent cannot supply new
-# ones. Dies if SSL is disabled, no pin is known or a changed pin cannot be
-# saved. The proxy checks the peer when connecting.
+# through the guest agent. Keep saved pins if the refresh fails. Dies if SSL is
+# disabled, no pin is known or a changed pin cannot be saved. The proxy checks
+# the peer when connecting.
 sub vm_webmin_pin
 {
 my ($vm, $server) = @_;
@@ -264,7 +264,7 @@ my @static = map { (split(m{/}, $_ || ''))[0] || '' }
 return 'static' if (grep { $_ eq $address } @static);
 my %macs = map { lc($_->{'mac'} || '') => 1 } @{$vm->{'interfaces'} || [ ]};
 delete($macs{''});
-# Query leases separately: normal discovery may have returned only agent data.
+# Query leases separately. Discovery may return only guest agent data.
 my $addresses = eval {
 	my $adapter = get_libvirt(1);
 	my $domain = $adapter->find_domain($vm->{'uuid'});
@@ -354,7 +354,7 @@ return $html.ui_cluster([
 # the proxy. On an IP change, fill the optional change hash and return no URL
 # until approved. approval contains the old and new IPs from a
 # token-checked POST by the caller. Pass a true open to refresh the certificate
-# pins before loading the URL; saved pins can be reused if the agent fails.
+# pins before loading the URL. Reuse saved pins if the guest agent fails.
 # open defaults to false, which skips the refresh. The proxy checks the peer
 # certificate when connecting, using the pins saved in the server record.
 sub vm_webmin_url

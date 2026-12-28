@@ -690,8 +690,8 @@ if ($root && $password) {
 	$data->{'runcmd'} = [ [ 'sh', '-c',
 				'systemctl try-reload-or-restart ssh.service 2>/dev/null || systemctl try-reload-or-restart sshd.service' ] ];
 	}
-# Start the agent for every cloud image, including plain installations. Static
-# units start through udev on later boots. Other units need enabling.
+# Start the guest agent on every cloud image, even without software setup. On
+# later boots, udev starts static units. Other units need enabling.
 push(@{$data->{'runcmd'}}, [ 'sh', '-c', <<'AGENT' ]);
 # Allow key management on SELinux guests, including password-only accounts.
 # Skip guests without this policy boolean; keep SELinux enforcing.

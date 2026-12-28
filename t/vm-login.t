@@ -28,7 +28,7 @@ while (<$lang>) { chomp; $text{$1} = $2 if /^([^=]+)=(.*)$/; }
 close($lang);
 
 # Exercise Webmin widgets, signed forms and the account lock with a stopped
-# guest and an in-memory account store. The guest has no agent.
+# guest and an in-memory account store. The VM has no guest agent.
 no warnings qw(redefine once);
 my $uuid = '11111111-2222-3333-4444-555555555555';
 my $job = 'a' x 32;

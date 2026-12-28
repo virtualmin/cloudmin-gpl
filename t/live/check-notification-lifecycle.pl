@@ -36,8 +36,8 @@ my $store = get_notifications();
 my $target = $store->save_target({ name => 'Lifecycle fixture', type => 'webhook',
 	address => "http://127.0.0.1:$port/events" })->{id};
 
-# sample(state, [agent]) waits up to 90 seconds for a fresh fixture reading.
-# agent defaults to false; true also requires a completed availability probe. A
+# sample(state, [agent]) waits up to 90 seconds for a fresh fixture reading. Set
+# agent to true to wait for a guest agent check as well. It defaults to false. A
 # matching reading runs one worker tick against the private notification store.
 sub sample
 {
@@ -85,8 +85,8 @@ my $ok = eval {
 	# Define the guest without starting it, then read its UUID.
 	$domain = get_libvirt(1)->connect()->define_domain($xml);
 	$uuid = $domain->get_uuid_string();
-	# Separate power and agent rules distinguish a running
-	# guest without an agent.
+	# A running VM with no guest agent should trigger
+	# only the guest agent rule.
 	my $down = $store->save_rule({ name => 'Fixture power',
 		metric => 'guest_down', scope => $uuid, duration => 0, cooldown => 0,
 		targets => [ $target ] }, time())->{id};

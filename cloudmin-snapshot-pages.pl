@@ -91,7 +91,7 @@ return ui_form_start('snapshots.cgi', 'post').ui_hidden('id',
 }
 
 # show_snapshot_create(data, token, input) Keeps prepared snapshots live and
-# offers clean shutdown when the agent is absent.
+# offers clean shutdown when the guest agent is unavailable.
 sub show_snapshot_create
 {
 my ($data, $token, $input) = @_;
@@ -116,8 +116,7 @@ $html .= snapshot_form($data, $token, 'snapshot_create').
 # Only running guests need a choice about filesystem preparation.
 if ($data->{'guest'}->{'active'}) {
 	if ($data->{'preparation_available'}) {
-		# A working agent keeps normal snapshots live,
-		# with no shutdown option.
+		# No shutdown option is needed if the guest agent responds.
 		$html .= ui_hidden('mode', 'prepared');
 		}
 	else {

@@ -209,7 +209,7 @@ for my $error (
 	"failed to find user nosuchuser", "guest agent is not connected",
 	"failed to open /run/libvirt/libvirt-sock: No such file or directory" ) {
 	ok(!eval { guest_ssh_reply($command, 256, '', $error); 1 },
-	   'other agent and host failures remain errors');
+	   'other guest agent and host failures remain errors');
 	}
 # The missing-file exception applies only to listing, never to a write.
 ok(!eval { guest_ssh_reply('guest-ssh-add-authorized-keys', 256, '',
@@ -217,7 +217,7 @@ ok(!eval { guest_ssh_reply('guest-ssh-add-authorized-keys', 256, '',
    'a failed key addition cannot report success');
 is_deeply(guest_ssh_reply($command, 0, '{"return":{"keys":[]}}', ''),
 	  { keys => [ ] },
-	  'successful agent inventory remains unchanged');
+	  'a successful guest agent reply preserves the key list');
 # Access denials remain failures and explain the guest's SELinux permission.
 for my $operation (qw(get add remove)) {
 	my $cmd = "guest-ssh-$operation-authorized-keys";

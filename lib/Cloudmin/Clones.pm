@@ -508,8 +508,7 @@ elsif ($source->is_active()) {
 		# original logical volumes.
 		die "Shut down the source to copy mixed file-backed and LVM disks\n"
 			if (grep { !$_->{'volume'}->{'block'} } @writable);
-		# Reject an unresponsive agent before pausing the guest
-		# or allocating volumes.
+		# Check the guest agent before pausing or allocating volumes.
 		Cloudmin::Snapshots::check_agent($source);
 		$r->{'native_lvm'} = 1;
 		$r->{'snapshot'} = 'cloudmin-'.$id;
@@ -522,7 +521,8 @@ elsif ($source->is_active()) {
 						 1);
 		return;
 		}
-	# Freeze via the agent and move writes to temporary external overlays.
+	# Freeze filesystems via the guest agent and redirect writes to
+	# temporary overlays.
 	Cloudmin::Snapshots::check_agent($source);
 	$r->{'snapshot'} = 'cloudmin-'.$prefix.'-'.$id;
 	foreach my $disk (@{$r->{'disks'}}) {

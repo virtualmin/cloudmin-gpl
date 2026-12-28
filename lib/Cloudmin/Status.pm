@@ -49,7 +49,7 @@ $self->{'encoded'}->{$id} = $encoded;
 $self->{'revision'}++;
 }
 
-# invalidate(self, uuid) discards old health after a lifecycle or agent event.
+# invalidate(self, uuid) clears health after VM or guest agent events.
 sub invalidate
 {
 my ($self, $id) = @_;
@@ -99,8 +99,8 @@ my ($self, $ids, $lookup) = @_;
 foreach my $id (@$ids) {
 	my $vm = $self->{'vms'}->{$id} || next;
 	next if (!$vm->{'active'});
-	# Keep agent-only static addresses until the next agent
-	# or lifecycle update.
+	# Keep static addresses from the guest agent until the next guest agent
+	# or VM lifecycle update.
 	next
 		if (grep { ($_->{'source'} ||
 			    '') eq 'agent' } @{$vm->{'addresses'}});

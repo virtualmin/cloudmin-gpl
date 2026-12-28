@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """
-Reset a disposable guest account through the real agent, API and Webmin form.
+Reset a disposable guest account through the guest agent, API and Webmin form.
 """
 
 import argparse
@@ -278,7 +278,7 @@ try:
         ],
         'runcmd': [['systemctl', 'enable', '--now', 'qemu-guest-agent']],
     }
-    # Install and enable the agent through a guest-local cloud-init seed.
+    # Install and enable the guest agent through cloud-init.
     (directory / 'user-data').write_text(
         '#cloud-config\n' + json.dumps(user_data) + '\n'
     )
@@ -318,7 +318,8 @@ try:
       <channel type="unix"><target type="virtio" name="org.qemu.guest_agent.0"/></channel>
       <serial type="pty"/><memballoon model="virtio"/></devices></domain>''')
     guest.create()
-    # Wait for cloud-init to start the agent before exercising password resets.
+    # Wait for cloud-init to start the guest agent before
+    # exercising password resets.
     deadline = time.monotonic() + 240
     while True:
         try:
@@ -326,11 +327,11 @@ try:
             if guest.guestInfo(libvirt.VIR_DOMAIN_GUEST_INFO_OS, 0):
                 break
         except libvirt.libvirtError:
-            pass  # Cloud-init may still be installing or starting the agent.
-        assert time.monotonic() < deadline, 'Fixture agent did not start'
+            pass  # Cloud-init may still be starting the guest agent.
+        assert time.monotonic() < deadline, 'Fixture guest agent did not start'
         time.sleep(2)
     guest_command('cloud-init status --wait >/dev/null', timeout=240)
-    print('PASS: disposable guest booted with a responding agent', flush=True)
+    print('PASS: guest agent responded after boot', flush=True)
     # Record pre-existing jobs without creating a store on a fresh host.
     database = Path('/var/webmin/modules/server-manager/vm-jobs/jobs.sqlite')
     before_jobs = set()
@@ -481,7 +482,7 @@ try:
         readonly, '/server-manager/machine.cgi?id=' + identity
     )
 
-    # Power and agent changes after loading the form must still be refused.
+    # Recheck VM power and guest agent status at submission.
     guest.suspend()
     assert 'must be running' in api(user, 'reset_password', **fields)['error']
     guest.resume()
@@ -493,7 +494,7 @@ try:
     # The editor always offers reset; only submission checks guest readiness.
     grants(user, admin=1)
     for stopped in (False, True):
-        # Cover both an active guest with no agent and a powered-off guest.
+        # Cover both a running VM without a guest agent and a stopped VM.
         if stopped:
             guest.destroy()
         expected = 'must be running' if stopped else 'agent is not responding'
@@ -523,7 +524,7 @@ try:
         )
         assert form['password'] not in page, 'Failed reset exposed the password'
     print(
-        'PASS: reset stays available; submitting reports a stopped guest or unavailable agent',
+        'PASS: reset stays available; submitting reports a stopped VM or unavailable guest agent',
         flush=True,
     )
 

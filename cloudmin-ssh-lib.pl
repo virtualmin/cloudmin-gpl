@@ -56,7 +56,7 @@ my ($id) = @_;
 # Reject malformed IDs before asking libvirt to resolve a domain.
 die "Invalid virtual machine ID\n" if (!defined($id) || ref($id) ||
 				       $id !~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i);
-# Read fresh guest state before opening the write-capable agent channel.
+# Check the VM state before opening the writable guest agent channel.
 require "$module_root_directory/pro/GuestSSH.pm";
 my $adapter = get_libvirt(1);
 my $vm = $adapter->get_domain($id, 1) || die "Virtual machine not found\n";
@@ -78,7 +78,7 @@ if (($vm->{'cloudmin'} || { })->{'job'}) {
 	die "Cannot read the managed login key of this virtual machine\n"
 		if ($path && !$protected);
 	}
-# agent(command, arguments) sends only the three permitted key operations.
+# agent(command, arguments) sends only SSH key requests to the guest agent.
 my $agent = sub {
 	my ($command, $arguments) = @_;
 	# Restrict this transport to key RPCs with a
@@ -88,7 +88,7 @@ my $agent = sub {
 			$command !~ /\Aguest-ssh-(?:get|add|remove)-authorized-keys\z/);
 	die "Managing guest SSH keys requires virsh and timeout on the host\n"
 		if (!-x '/usr/bin/virsh' || !-x '/usr/bin/timeout');
-	# Quote every argument and bound both the agent and its virsh process.
+	# Quote every argument passed to virsh.
 	my $json =
 		convert_to_json({ execute => $command,
 				  arguments => $arguments },
@@ -125,15 +125,15 @@ return { keys => [ ] }
 	if ($status && $command eq 'guest-ssh-get-authorized-keys' &&
 	    ($error ||
 	     '') =~ /unable to execute QEMU agent command 'guest-ssh-get-authorized-keys': failed to read '[^'\r\n]+\/\.ssh\/authorized_keys': [^\r\n]*No such file or directory/);
-# The agent can start before first-boot setup enables SSH key access. Keep
-# denials as errors and suggest a retry before manual repair.
+# The guest agent can start before first-boot setup enables SSH key access.
+# Report denials and suggest a retry before manual repair.
 die "The guest agent was denied access to this account's SSH keys. If the virtual machine was just created, wait for initial setup to finish and try again. If access is still denied, check file permissions. On SELinux guests, run `setsebool -P virt_qemu_ga_manage_ssh on` as root inside the virtual machine.\n"
 	if ($status && ($error ||
 			'') =~ /unable to execute QEMU agent command 'guest-ssh-(?:get|add|remove)-authorized-keys': [^\r\n]*Permission denied/);
 # Other command failures must not be mistaken for an empty key list.
 die "Cannot access guest SSH keys. Check that the account exists and the guest agent is running and allows SSH key commands.\n"
 	if ($status);
-# Bound JSON parsing and require a successful agent response envelope.
+# Limit the JSON size and check the guest agent's reply for success.
 die "Guest SSH key response is too large\n"
 	if (length($output || '') > 1024 * 1024);
 my $reply = eval { convert_from_json($output) };
@@ -174,15 +174,15 @@ return [ (grep { $first{$_} } @preferred),
 	 (sort grep { !$first{$_} } @accounts) ];
 }
 
-# guest_login_accounts(vm) reads the running guest's account list through the
-# agent. Returns undef when the guest, session or agent cannot provide it.
-# Callers choose their fallback. show_vm_access scopes a cache to one rendering.
+# guest_login_accounts(vm) asks the guest agent for login accounts. If the VM,
+# session or guest agent prevents discovery, return undef so the caller can
+# choose a fallback. show_vm_access caches the result for one rendering.
 sub guest_login_accounts
 {
 my ($vm) = @_;
-# Agent file reads are a write-capable channel, kept from read-only sessions.
+# Guest agent file reads require a writable connection and session.
 return undef if (!can_access('manage'));
-# Stopped guests cannot answer; avoid opening an agent channel for them.
+# Skip the guest agent query on stopped machines.
 return undef
 	if (defined($vm->{'state'}) &&
 	    $vm->{'state'} !~ /\A(?:running|blocked)\z/);
@@ -246,8 +246,8 @@ elsif ($action eq 'download_ssh_key') {
 	return { private => $private };
 	}
 elsif ($action eq 'guest_ssh_keys') {
-	# Listing changes nothing, so a slow agent must not hold the host lock
-	# that creation, cloning and password resets share.
+	# Listing keys changes nothing. A slow guest agent must not block VM
+	# creation, cloning or password resets by holding the host lock.
 	get_vm_jobs()->assert_guest_available($input->{'id'} || '');
 	my ($service) = guest_ssh_service($input->{'id'});
 	return $service->inventory($input->{'username'});

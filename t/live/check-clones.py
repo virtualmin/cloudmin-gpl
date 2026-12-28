@@ -166,11 +166,12 @@ def agent_ready():
     deadline = time.monotonic() + 900
     while time.monotonic() < deadline:
         try:
-            # A restored guest may need to reconnect its agent channel.
+            # The guest agent may need to reconnect after a restore.
             if guest.guestInfo(libvirt.VIR_DOMAIN_GUEST_INFO_OS, 0):
                 return
         except libvirt.libvirtError:
-            # Startup and restore can temporarily make the agent unavailable.
+            # Startup and restore can temporarily make
+            # the guest agent unavailable.
             pass
         time.sleep(2)
     raise AssertionError('Fixture QEMU Guest Agent did not respond')
@@ -284,8 +285,8 @@ try:
             stdout=subprocess.DEVNULL,
         )
         pool.refresh(0)
-        # Fixture SSH avoids requiring guest-exec in the
-        # distribution's agent policy.
+        # Fixture SSH avoids requiring guest-exec in the distribution's
+        # guest agent policy.
         key = directory / 'identity'
         subprocess.run(
             ['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)],
@@ -380,7 +381,7 @@ try:
             )
             guest.create()
     deadline = time.monotonic() + 600
-    # Wait for the real agent before asking the source to run identity probes.
+    # Wait for the guest agent before checking the source VM identity.
     responding = False
     guest.agentSetResponseTimeout(2, 0)
     while time.monotonic() < deadline:

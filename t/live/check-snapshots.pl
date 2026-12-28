@@ -414,7 +414,7 @@ my $ok = eval {
 		ok(!$preflight,
 		   'missing guest agent rejects prepared live snapshot');
 		like($@, qr/Guest Agent is not responding/,
-		     'missing agent has an actionable message');
+		     'missing guest agent has an actionable message');
 		my $live =
 			operation('create',
 				  { label => 'Live point',

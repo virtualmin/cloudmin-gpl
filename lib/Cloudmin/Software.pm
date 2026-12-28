@@ -346,9 +346,9 @@ return $jobs->lock('worker-'.$id, sub {
 			my $r = $job->{'request'};
 			my $vm = guest($adapter, $job);
 			if (!$job->{'resources'}->{'ssh_host_public'}) {
-				# Learn the public key through the domain's
-				# trusted agent channel, before sending any
-				# credentials to a network address.
+				# Read the public key through the trusted
+				# guest agent channel before sending
+				# credentials over the network.
 				my $final_attempt = time() >=
 						    $job->{'resources'}
 						    ->{'software_deadline'} - 7200;
@@ -362,10 +362,10 @@ return $jobs->lock('worker-'.$id, sub {
 							     sub { $_[0]->{'resources'}->{'ssh_host_public'} = $public; });
 					}
 				else {
-					# The agent and identity file appear
-					# during cloud-init. Bound this wait
-					# separately from the software
-					# installation deadline.
+					# The guest agent and identity file
+					# appear during cloud-init. Limit
+					# this wait separately from
+					# software installation.
 					die "Could not verify the guest SSH host key within 15 minutes. Check cloud-init and qemu-guest-agent inside the virtual machine\n"
 						if ($final_attempt);
 					Time::HiRes::sleep(5);

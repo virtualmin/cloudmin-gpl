@@ -91,11 +91,12 @@ def agent_ready():
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         try:
-            # A restored guest may need to reconnect its agent channel.
+            # The guest agent may need to reconnect after a restore.
             if guest.guestInfo(libvirt.VIR_DOMAIN_GUEST_INFO_OS, 0):
                 return
         except libvirt.libvirtError:
-            # Startup and restore can temporarily make the agent unavailable.
+            # Startup and restore can temporarily make
+            # the guest agent unavailable.
             pass
         time.sleep(2)
     raise AssertionError('Fixture QEMU Guest Agent did not respond')
@@ -201,7 +202,7 @@ try:
     )
     pool.refresh(0)
     # Fixture SSH avoids requiring guest-exec in the
-    # distribution's agent policy.
+    # distribution's guest agent policy.
     key = directory / 'identity'
     subprocess.run(
         ['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)],
@@ -415,11 +416,13 @@ try:
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         history = api('snapshots', {'id': ident})
-        # Wait until the public API observes the detached agent channel.
+        # Wait until the public API observes the detached guest agent channel.
         if not history['preparation_available']:
             break
         time.sleep(1)
-    assert not history['preparation_available'], 'Fixture agent did not stop'
+    assert not history['preparation_available'], (
+        'Cloudmin still reports the detached guest agent as available'
+    )
     job = wait_job(
         api(
             'snapshot_create',
@@ -442,7 +445,7 @@ try:
     point = history['snapshots'][0]
     assert point['mode'] == 'stopped'
     print(
-        'Missing-agent fallback shut down cleanly, saved the snapshot, and restarted',
+        'Snapshot without a guest agent used a clean shutdown and restart',
         flush=True,
     )
 
@@ -450,7 +453,8 @@ try:
     deadline = time.monotonic() + 150
     while time.monotonic() < deadline:
         try:
-            # A responding agent confirms that the restarted fixture has booted.
+            # A responding guest agent confirms that the
+            # restarted fixture has booted.
             if guest.guestInfo(libvirt.VIR_DOMAIN_GUEST_INFO_OS, 0):
                 break
         except libvirt.libvirtError:

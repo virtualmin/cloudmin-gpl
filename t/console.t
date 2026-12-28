@@ -179,8 +179,8 @@ $domain->{'active'} = 1;
 $domain->{'xml'} = '<domain><devices/></domain>';
 ok(!eval { $adapter->open_console($uuid); 1 }, 'headless guest is rejected');
 
-# Select libvirt's default console, never an arbitrary host
-# device or agent channel.
+# Select libvirt's default console, never an arbitrary host device or
+# guest agent channel.
 for my $xml ( '<domain><devices/></domain>',
 	      '<domain><devices><channel type="pty"/></devices></domain>',
 	      '<domain><devices><console type="file"/></devices></domain>' ) {

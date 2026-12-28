@@ -154,8 +154,8 @@ for my $r (@$rules) {
 						!$snapshot->{collection_enabled};
 				}
 			elsif ($known) {
-				# Only fresh status can establish power,
-				# agent or usage readings.
+				# Power, guest agent and usage readings require
+				# fresh status data.
 				if ($r->{metric} eq 'guest_down') {
 					# A known stopped state is bad; an
 					# absent state remains unknown.

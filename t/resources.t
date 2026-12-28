@@ -106,8 +106,8 @@ ok(!defined($sample->{cpu_percent}),
 	push(@{$_[0]->{timeouts}}, $_[1]);
 	}
 
-	# get_guest_info(self, types, flags) returns data or
-	# simulates agent failure.
+	# get_guest_info(self, types, flags) returns data or simulates
+	# guest agent failure.
 	sub get_guest_info
 	{
 	die "Agent unavailable\n" if ($_[0]->{fail});
@@ -166,7 +166,7 @@ is(scalar(@{$guest->{filesystems}}), 3,
    'details retain mounted disk filesystems, deduplicated by device');
 is($guest->{os}, '<Guest Linux>', 'OS text is retained for safe rendering');
 ok(!@{$domain->{timeouts} || [ ]},
-   'resource reads do not change the shared domain agent timeout');
+   'resource reads do not change the shared guest agent timeout');
 $info->{'fs.1.disk.0.alias'} = undef;
 $guest = $adapter->get_guest_resources($id);
 ok(!defined($guest->{filesystem_used_bytes}),
@@ -180,7 +180,7 @@ $domain->{fail} = 1;
 ok(!eval { $adapter->get_guest_resources($id); 1 },
    'missing guest agent is an explicit failure');
 ok(!@{$domain->{timeouts} || [ ]},
-   'agent failures leave the shared domain timeout unchanged');
+   'guest agent failures leave the shared domain timeout unchanged');
 is_deeply($adapter->get_resource_stats(), { $id => $stats },
 	  'bulk API return shape is decoded');
 is($connection->{calls}->[-1]->[2], 1 << 29, 'bulk statistics use NOWAIT');

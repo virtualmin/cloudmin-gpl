@@ -85,7 +85,7 @@ require "$module_root_directory/cloudmin-lib.pl";
 	}
 	}
 
-# Start with a running guest and usable agent for validation and refusal tests.
+# Start with a running VM and a responding guest agent.
 my $id = '11111111-2222-3333-4444-555555555555';
 my $domain =
 	bless({ state => 1, agent => { name => 'Linux' }, calls => [ ] },
@@ -167,17 +167,17 @@ for my $state ( 0, 3, 4, 5, 6, 7 ) {
 	   'non-running guest refuses password reset');
 	like($@, qr/must be running/, 'current power state is checked');
 	}
-# Only a nonempty agent information hash proves the readiness probe succeeded.
+# Require a nonempty guest agent reply before resetting a password.
 for my $reply ( undef, { }, 'bad reply' ) {
 	local $domain->{'agent'} = $reply;
 	ok(!eval { reset_account(); 1 },
-	   'missing agent response refuses reset');
-	like($@, qr/agent is not responding/, 'agent error is clear');
+	   'missing guest agent response prevents a reset');
+	like($@, qr/agent is not responding/, 'guest agent error is clear');
 	}
 # Probe exceptions and pending VM jobs must also stop the reset.
 {
 	local $domain->{'agent_error'} = 1;
-	ok(!eval { reset_account(); 1 }, 'failed agent probe refuses reset');
+	ok(!eval { reset_account(); 1 }, 'failed guest agent probe prevents a reset');
 	local $jobs->{'busy'} = 1;
 	ok(!eval { reset_account(); 1 }, 'pending management job blocks reset');
 	like($@, qr/busy/, 'management conflict is retained');
@@ -203,7 +203,7 @@ is_deeply(\@audit,
 like($native_log[0]->[2], qr/libvirt API: set_user_password/,
      'native call remains auditable');
 unlike($native_log[0]->[2], qr/\Q$secret\E/, 'native log omits the password');
-# Libvirt's blocked state still counts as running for agent operations.
+# Libvirt's blocked state still counts as running for guest agent operations.
 {
 	local $domain->{'state'} = 2;
 	ok(reset_account(), 'blocked CPU state is still a running guest');
@@ -214,7 +214,7 @@ unlike($native_log[0]->[2], qr/\Q$secret\E/, 'native log omits the password');
 	local $domain->{'fail'} = 1;
 	ok(!eval { reset_account(); 1 }, 'native failure is reported');
 	like($@, qr/Could not reset the password/,
-	     'native failure gives account and agent guidance');
+	     'native failure gives account and guest agent guidance');
 	unlike($@, qr/\Q$secret\E|Backend/,
 	       'raw backend details are discarded');
 	}
