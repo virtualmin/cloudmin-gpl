@@ -7,3 +7,4 @@ version=10.0.0
 gpl=1
 websockets=1
 readonly=1
+hidden=2
