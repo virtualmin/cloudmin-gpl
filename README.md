@@ -57,7 +57,7 @@ See [How to create a virtual machine](https://www.cloudmin.com/docs/getting-star
 
 Cloudmin GPL manages one host with unlimited virtual machines. It includes access controls, the CLI and API, guest packages, Virtualmin installation templates, consoles, networks, bridges, storage, clones, snapshots, backups, schedules, retention and restore.
 
-Cloudmin Pro adds custom setup scripts, image capture and additional cloud backup destinations. GPL shows disabled previews of these features by default. To hide them, set **Show Pro features overview?** to **No** in Module Configuration.
+Cloudmin Pro adds [SSH key management](https://www.cloudmin.com/docs/remote-access/ssh-keys/), custom setup scripts, image capture and additional cloud backup destinations. GPL shows disabled previews of these features by default. To hide them, turn off the Pro features overview in the module configuration.
 
 Cloudmin Connect is planned as a separate product for managing multiple Cloudmin hosts, with GPL and Pro editions. It will neither unlock host Pro features nor restrict operations performed directly on a GPL host. Virtualmin Connect is planned for managing multiple Virtualmin servers. See [Professional features](https://www.cloudmin.com/docs/professional-features/) and the [roadmap](https://www.cloudmin.com/docs/roadmap/).
 
