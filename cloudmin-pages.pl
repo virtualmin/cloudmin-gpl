@@ -2214,18 +2214,7 @@ if (($config{'webmin_login'} // 0) eq '1') {
 		     @{$presets->{'plan'}->{'entries'}};
 	my $allowed = $plan && ($plan->{'allow_webmin_login'} // 1);
 	$page .= ui_table_row($text{'features_webmin_login'},
-		ui_select_switch('webmin_login', $config{'webmin_login_default'} || 0, [
-			{ value => 0, label => $text{'index_no'} },
-			{ value => 1, label => $text{'index_yes'},
-			  desc => $text{'vm_webmin_login_desc'},
-			  fields => [
-				[ $text{'vm_webmin_user'}, ui_textbox('webmin_user',
-					'', 30, 0, 64, 'autocomplete="off"') ],
-				[ $text{'vm_webmin_user_password'},
-				  ui_password('webmin_user_password', '', 30,
-					0, undef, 'data-password autocomplete="new-password"') ]
-			  ] }
-		]), undef, undef, [ "id='vm_webmin_login_row'".($allowed ? '' : ' hidden') ], 1);
+		vm_login_switch(), undef, undef, [ "id='vm_webmin_login_row'".($allowed ? '' : ' hidden') ], 1);
 	}
 $page .= ui_hidden_table_end('vm_access');
 # Hide the whole Software accordion in ISO mode. Only Module Configuration
@@ -3138,8 +3127,36 @@ return ui_tabs_start([
 ], 'vm_edit_tabs', $tab || 'resources', 1);
 }
 
-# show_vm_login_form(vm, input) offers creation for a new customer login
-# or password reset and removal for an existing one.
+# vm_login_switch([logins]) offers new and existing customer logins.
+# Only the VM creation form lets the administrator skip the login.
+sub vm_login_switch
+{
+my ($logins) = @_;
+my $creating = !$logins;
+require "$module_root_directory/cloudmin-accounts-lib.pl";
+vm_login_assignments($logins = {}) if $creating;
+my @choices = map { [ $_.':'.$logins->{$_}->{'id'}, $_ ] }
+	grep { $logins->{$_}->{'valid'} } sort keys %$logins;
+my @options = ( { value => 1, label => $text{'vm_login_new'},
+	desc => $text{'vm_webmin_login_desc'},
+	fields => [
+		[ $text{'vm_webmin_user'}, ui_textbox('webmin_user', '', 30, 0, 64,
+			'autocomplete="off"') ],
+		[ $text{'vm_webmin_user_password'}, ui_password('webmin_user_password',
+			'', 30, 0, undef, 'data-password autocomplete="new-password"') ]
+	] } );
+unshift(@options, { value => 0, label => $text{'index_no'} }) if $creating;
+if (@choices) {
+	unshift(@choices, [ '', $text{'vm_login_select'} ]);
+	push(@options, { value => 2, label => $text{'vm_login_existing'},
+		desc => $text{'vm_login_existing_desc'},
+		fields => [ [ $text{'vm_webmin_user'}, ui_select('webmin_choice', '', \@choices) ] ] });
+	}
+return ui_select_switch('webmin_login', $creating ? $config{'webmin_login_default'} || 0 : 1, \@options);
+}
+
+# show_vm_login_form(vm, input) offers to assign a login or, if the VM
+# already has one, reset the password or remove access.
 sub show_vm_login_form
 {
 my ($vm, $in) = @_;
@@ -3153,9 +3170,20 @@ my $editor = vm_login_editor($vm);
 return $notice || undef unless $editor;
 my $user = $editor->{'user'};
 my $token = get_image_jobs()->form_token(vm_login_scope($editor));
-my $username = $user ? html_escape($user->{'name'})
-	: ui_textbox('webmin_user', '', 30, 0, 64, 'autocomplete="off"');
-my $help = $text{$user ? 'vm_login_reset_desc' : 'vm_webmin_login_desc'};
+my $table = ui_table_start(undef, 'width=100%', 2);
+my ($help, $fields);
+if ($user) {
+	$help = $text{'vm_login_reset_desc'};
+	$help = $text{'vm_login_shared'}.' '.$help if $editor->{'shared'};
+	$fields = ui_table_row($text{'vm_webmin_user'}, html_escape($user->{'name'})).
+		  ui_table_row($text{'vm_password_new'},
+			ui_password('webmin_user_password', '', 30, 0, undef,
+				    'data-password autocomplete="new-password"'));
+	}
+else {
+	$help = $text{'vm_login_add_desc'};
+	$fields = ui_table_row($text{'features_webmin_login'}, vm_login_switch($editor->{'logins'}));
+	}
 my @save = ( [ undef, $text{$user ? 'vm_password_reset' : 'vm_login_create'} ] );
 my @remove = $user ? ( [ 'remove_login', $text{'vm_login_remove'} ] ) : ();
 return $notice.ui_page_start().
@@ -3164,11 +3192,7 @@ return $notice.ui_page_start().
        ui_hidden('id', $vm->{'uuid'}).ui_hidden('token', $token).
        ui_hidden('action', 'webmin_login').
        ui_hidden('vm_edit_tabs', 'access').ui_hidden('vm_access_tabs', 'webmin_password').
-       ui_table_start(undef, 'width=100%', 2).
-       ui_table_row($text{'vm_webmin_user'}, $username).
-       ui_table_row($text{'vm_password_new'},
-		    ui_password('webmin_user_password', '', 30, 0, undef,
-				'data-password autocomplete="new-password"')).
+       $table.$fields.
        ui_table_end().ui_form_grouped_buttons([ \@save, \@remove ]).
        ui_form_end().ui_page_end();
 }

@@ -61,6 +61,7 @@ if (($in{'action'} || '') eq 'webmin_login') {
 	my $result = eval {
 		die "Use POST for virtual machine changes\n"
 			unless ($ENV{'REQUEST_METHOD'} || '') eq 'POST';
+		vm_login_form_input(\%in) if exists $in{'webmin_login'};
 		save_vm_login(\%in);
 		};
 	error(error_html(error_message($@))) unless $result;
@@ -72,7 +73,8 @@ if (($in{'action'} || '') eq 'webmin_login') {
 	else {
 		ui_print_header(undef, $text{'vm_login_remove'}, '');
 		print ui_confirmation_form('edit_machine.cgi',
-			text('vm_login_confirm', html_escape($result->{'name'}),
+			text($result->{'shared'} ? 'vm_login_unlink_confirm' : 'vm_login_confirm',
+			     html_escape($result->{'name'}),
 			     html_escape($result->{'vm'})),
 			[ [ 'id', $in{'id'} ], [ 'token', $result->{'token'} ],
 			  [ 'action', 'webmin_login' ], [ 'remove_login', 1 ] ],

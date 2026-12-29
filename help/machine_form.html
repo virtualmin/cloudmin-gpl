@@ -5,19 +5,21 @@ the operating system yourself. Templates supply image, login and network
 settings. Plans set the CPU count, memory and disk size. Review these defaults before
 creating the machine.</p>
 
-<p>If the host and plan allow new Webmin logins, you can create one for
-the customer with either a cloud image or an installer ISO. Cloudmin creates
-the login on this host before the machine starts. The login gives access
-only to this machine. Deleting the machine removes its dedicated login.</p>
+<p>If the host and plan allow Webmin logins, you can create a customer login
+or use one that Cloudmin created for another machine. Cloudmin assigns the
+login before the machine starts. This works with both cloud images and
+installer ISOs.</p>
 
-<p>The login receives the permissions set by the plan when you submit
-the request. Later changes to the defaults do not affect the login,
-even if the machine is still being created.</p>
+<p>A new login gets the plan's default permissions in effect when you submit
+the request. An existing login keeps its password and permissions. Each
+machine keeps its own resource limits. Deleting a machine removes the login
+only if no other machine uses it.</p>
 
-<p>Choose a username that no Webmin or Unix account on this host uses. Start
-with a letter and use up to 64 characters in total. Only lowercase letters
-from a to z, digits, underscores and hyphens are allowed. Cloudmin reserves
-<tt>root</tt>, <tt>admin</tt>, <tt>sysadm</tt> and <tt>webmin</tt>.
+<p>For a new login, choose a username that no Webmin or Unix account on this
+host uses. Start with a lowercase letter from a to z and use up to 64
+characters in total. You can also use digits, underscores and hyphens
+after the first letter. Cloudmin reserves <tt>root</tt>, <tt>admin</tt>,
+<tt>sysadm</tt> and <tt>webmin</tt>.
 The password must be at least 12 characters long and meet the host's Webmin
 password rules. The login is separate from accounts inside the machine.</p>
 

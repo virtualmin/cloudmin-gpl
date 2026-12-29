@@ -175,6 +175,23 @@ die "Select an existing Cloudmin customer login\n"
 return $login;
 }
 
+# vm_login_form_input(input) ignores hidden fields the browser may autofill.
+# An existing login choice includes both the username and the account ID.
+sub vm_login_form_input
+{
+my ($input) = @_;
+my $choice = $input->{'webmin_login'} // 0;
+die "Invalid Webmin login choice\n" unless $choice =~ /\A[012]\z/;
+my $selected = delete $input->{'webmin_choice'};
+delete @{$input}{qw(existing_webmin_user webmin_login_id)};
+delete @{$input}{qw(webmin_user webmin_user_password)} if $choice ne '1';
+if ($choice eq '2') {
+	die "Select an existing Cloudmin customer login\n"
+		unless ($selected // '') =~ /\A([a-z][a-z0-9_-]*):([a-f0-9]{32})\z/;
+	@{$input}{qw(existing_webmin_user webmin_login_id)} = ($1, $2);
+	}
+}
+
 # prepare_vm_login(name, password, input, [logins]) checks the request and
 # returns the username with a password hash or an existing login ID.
 sub prepare_vm_login

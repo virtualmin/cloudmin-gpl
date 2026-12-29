@@ -142,10 +142,10 @@ return $url || $html;
 my $page = page();
 ok($page =~ /Password.*?SSH Keys.*?Webmin password/s, 'Webmin password follows SSH Keys');
 ok($page =~ /name="vm_access_tabs"[^>]*value="webmin_password"/, 'login tab is selected');
-ok($page =~ /name="webmin_user".*?name="webmin_user_password".*?Create Webmin Login/s,
+ok($page =~ /name="webmin_user"/ && $page =~ /name="webmin_user_password"/,
    'stopped guest offers login creation');
 my $create = fields($page);
-my %new = ( webmin_user => $name, webmin_user_password => $password );
+my %new = ( webmin_login => 1, webmin_user => $name, webmin_user_password => $password );
 like(submit($create, \%new, 'GET'), qr/Use POST/, 'GET cannot change the login');
 like(submit($create, { %new, token => 'guest-token' }), qr/expired/, 'guest form cannot create a login');
 {
@@ -253,7 +253,7 @@ ok($users{$name}, 'replacement still exists');
 	local $users{'fixture-clone'} = { %{$users{$name}}, name => 'fixture-clone' };
 	local $policies{'fixture-clone'} = { %{$policies{$name}} };
 	remove_vm_login($uuid, $job);
-	ok($users{$name} && $users{'fixture-clone'} && page() !~ /(?:Remove|Create) Webmin Login/,
+	ok($users{$name} && $users{'fixture-clone'} && page() !~ /vm-webmin-login-form/,
 	   'a manually cloned login leaves both accounts untouched and blocks editing');
 }
 {
@@ -378,4 +378,100 @@ for my $permissions ({}, { guest_keys => 1, edit_link => 1 }) {
 	check_customer_grants('Pro provisioning with saved permissions', [grep { $permissions->{$_} } Cloudmin::Access::grants()]);
 	remove_vm_login($uuid, $job);
 	}
+
+# Older single-VM logins have a creation job ID but no separate login ID.
+$pro = 0;
+my $other = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+my $other_job = 'd' x 32;
+my $third = '00000000-2222-3333-4444-555555555555';
+my $third_job = 'e' x 32;
+create_vm_login({ %$new_login, uuid => $other,
+		  webmin_permissions => { terminal => 1 } }, $other_job);
+delete $policies{$name}->{'login_id'};
+my $form = page();
+my ($choice) = $form =~ /value="([^"]+)">\Q$name\E<\/option>/;
+ok($choice && $form =~ /Use an existing login/, 'editor offers the customer login');
+my %share = ( %new, webmin_login => 2, webmin_choice => $choice );
+{
+	local $users{'manual'} = { name => 'manual', modules => [ $module_name ] };
+	local $policies{'manual'} = { admin => 0, vms => $third };
+	unlike(page(), qr/>manual<\/option>/, 'ordinary Webmin users are omitted');
+	like(submit(fields($form), { %share, webmin_choice => "manual:$other_job" }),
+	     qr/Select an existing/, 'only Cloudmin logins can be shared');
+	local $users{$name}->{'modules'} = [ $module_name, 'another' ];
+	unlike(page(), qr/name="webmin_choice"/, 'accounts with other modules are omitted');
+	like(submit(fields($form), \%share), qr/Select an existing/, 'save checks the modules again');
+}
+{
+	local $plan->{'allow_webmin_login'} = 0;
+	like(submit(fields($form), \%share), qr/unavailable/, 'the plan can block an existing login');
+}
+like(submit(fields($form), \%share), qr/login_saved=create$/, 'assign an existing login');
+like(submit(fields($form), \%share), qr/expired/, 'a repeated assignment cannot reset the password');
+is($users{$name}->{'pass'}, $new_login->{'webmin_user_hash'}, 'hidden password is ignored');
+my $policy = Cloudmin::Access->new($policies{$name});
+ok($policy->allows('terminal', $uuid) && $policy->allows('terminal', $other) &&
+   !$policy->allows('power', $uuid) && !$policy->allows('view', $third),
+   'the same grants apply to both assigned VMs');
+my @guests = ($vm, { uuid => $other, cloudmin => { job => $other_job } },
+	      { uuid => $third, cloudmin => { job => $third_job } });
+my $assigned = sub { feature_machines({ key => 'webmin_login' }, \@guests) };
+my @both = @guests[0, 1];
+is_deeply($assigned->(), \@both, 'each VM that shares the login counts once');
+like(page(), qr/affects all assigned machines/, 'password reset explains the shared login');
+my $shared_pass = $users{$name}->{'pass'};
+like(submit(fields(page()), { webmin_user_password => $password }), qr/login_saved=reset$/,
+     'a host administrator can reset the shared password');
+isnt($users{$name}->{'pass'}, $shared_pass, 'shared password changed');
+is_deeply($assigned->(), \@both, 'reset keeps both assignments');
+my $unlink = submit(fields(page()), { remove_login => 1 });
+like($unlink, qr/keeps the login/, 'the confirmation describes removal from one machine');
+like(submit(fields($unlink), { confirm => 1 }), qr/login_saved=remove$/, 'remove one assignment');
+is_deeply($assigned->(), [ $guests[1] ], 'only the original assignment remains');
+
+# A queued assignment must keep working if another VM is added first.
+my $queued = prepare_vm_login(undef, undef, { existing_webmin_user => $name });
+$queued->{'uuid'} = $third;
+{
+	local $main::api_account = { api_id => 'f' x 32, vms => $uuid,
+		api_actions => 'get_webmin_login create_webmin_login reset_webmin_password' };
+	local *main::require_cloudmin_license = sub { 1 };
+	my $token = get_image_jobs()->form_token(api_job_owner());
+	my $read = sub { call_vm_api(1, 'get_webmin_login', { id => $uuid }) };
+	my %params = ( id => $uuid, revision => $read->()->{'revision'}, token => $token,
+		       'existing-webmin-user' => $name );
+	eval { call_vm_api(1, 'create_webmin_login', { %params }) };
+	like($@, qr/all virtual machines/,
+	     'an API account limited to specific VMs cannot share a login');
+	{
+		local $main::api_account->{'api_all_vms'} = 1;
+		eval { call_vm_api(1, 'create_webmin_login', { %params, 'webmin-password' => $password }) };
+		like($@, qr/Do not supply/, 'assigning an existing login rejects a new password');
+		is(call_vm_api(1, 'create_webmin_login', { %params })->{'webmin_user'}, $name,
+		   'the remote API can assign an existing login');
+	}
+	my $info = $read->();
+	ok($info->{'shared'}, 'the API marks a shared login');
+	eval { call_vm_api(1, 'reset_webmin_password', { id => $uuid, token => $token,
+		revision => $info->{'revision'}, 'webmin-password' => $password }) };
+	like($@, qr/all virtual machines/,
+	     'resetting a shared password requires access to all VMs');
+}
+create_vm_login($queued, $third_job);
+is_deeply($assigned->(), \@guests, 'the worker preserves both earlier assignments');
+remove_vm_login($third, $third_job);
+remove_vm_login($third, $third_job);
+is_deeply($assigned->(), \@both, 'rollback and retry remove only the new assignment');
+my $before = fields(submit(fields(page()), { remove_login => 1 }));
+remove_vm_login($other, $other_job);
+is_deeply($assigned->(), [ $vm ], 'deleting the original VM keeps the login');
+like(submit($before, { confirm => 1 }), qr/expired/,
+     'an old confirmation cannot delete a login that is no longer shared');
+remove_vm_login($uuid, $job);
+ok(!$users{$name}, 'deleting the last VM removes the login');
+create_vm_login({ %$new_login, uuid => $other }, $other_job);
+eval { create_vm_login($queued, $third_job) };
+like($@, qr/Select an existing/, 'a queued assignment cannot attach a replacement account');
+is_deeply($assigned->(), [ $guests[1] ], 'the replacement keeps its own VM');
+remove_vm_login($other, $other_job);
 done_testing();

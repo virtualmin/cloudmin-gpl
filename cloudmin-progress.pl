@@ -18,11 +18,7 @@ my $created = eval {
 	die "Unknown virtual machine form action\n"
 		if (($in{'vm_operation'} || '') ne $operation);
 	delete($in{'vm_operation'});
-	# A password manager may fill hidden fields even when no login was
-	# requested.
-	if ($operation eq 'create' && ($in{'webmin_login'} // 0) ne '1') {
-		delete @in{qw(webmin_user webmin_user_password)};
-		}
+	vm_login_form_input(\%in) if $operation eq 'create';
 	# Normalize clone checkboxes and ignore an unchecked separate hostname.
 	if ($operation eq 'clone') {
 		$in{'hostname'} = '' if (!$in{'hostname_set'});

@@ -259,6 +259,27 @@ require "$module_root_directory/lib/Cloudmin/CLI.pm";
 		ok(!exists($fields{'webmin_user_password'}) &&
 		   !exists($saved->{'webmin_user_password'}) &&
 		   !exists($job->{'webmin_user_hash'}), 'credentials stay private');
+		# Browsers can autofill hidden username and password fields.
+		local $main::module_name = 'server-manager';
+		local *main::read_acl = sub { $_[1]->{customer} = [ $main::module_name ] };
+		local *main::get_module_acl = sub { ( admin => 0, login_job => 'a' x 32,
+			vms => '11111111-2222-3333-4444-555555555555' ) };
+		local *acl::get_user = sub { +{ name => 'customer', modules => [ $main::module_name ] } };
+		local %main::in = ( token => 'fixture-token', vm_operation => 'create', webmin_login => 2,
+			webmin_choice => 'customer:'.('a' x 32), webmin_user => 'unused',
+			webmin_user_password => 'hidden' );
+		submit_machine('create');
+		is($saved->{'webmin_user'}, 'customer', 'the selected login overrides the hidden username');
+		is($saved->{'webmin_login_id'}, 'a' x 32, 'the job identifies the selected account');
+		ok(!exists $saved->{'webmin_user_hash'} && !exists $saved->{'webmin_permissions'},
+		   'the job omits the hidden password and the plan permissions');
+		local *KeySettingJobs::get = sub { +{ id => $_[1], state => 'complete',
+			request => { %$saved, name => 'guest', image => 'a' x 32 } } };
+		my %repeat = ( token => 'fixture-token', name => 'guest', image => 'a' x 32 );
+		is(call_vm_api(1, 'create', { %repeat, existing_webmin_user => 'customer' })->{'state'},
+		   'complete', 'repeating an assignment reuses the original job');
+		eval { call_vm_api(1, 'create', { %repeat, webmin_user => 'customer' }) };
+		like($@, qr/Reload the page/, 'a retry cannot switch from sharing to creating a login');
 	}
 	# Even an enabled module policy cannot add managed SSH
 	# keys to an ISO install.

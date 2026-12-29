@@ -426,11 +426,18 @@ my $options =
 my $create = show_vm_form($options, { template => $tid }, 'token');
 {
 	local $config{'webmin_login'} = local $config{'webmin_login_default'} = 1;
+	local $main::module_name = 'server-manager';
+	no warnings qw(redefine once);
+	local *main::read_acl = sub { $_[1]->{customer} = [ $main::module_name ] };
+	local *main::get_module_acl = sub { ( admin => 0, login_job => 'a' x 32,
+		vms => '11111111-2222-3333-4444-555555555555' ) };
 	my $hidden = show_vm_form($options, {}, 'token');
 	like($hidden, qr/id='vm_webmin_login_row' hidden/, 'selected plan overrides a host default');
 	my $allowed = show_vm_form($options, { plan => Cloudmin::Presets::default_id() }, 'token');
 	unlike($allowed, qr/id='vm_webmin_login_row' hidden/, 'permitted plan exposes the login switch');
 	like($allowed, qr/name="webmin_login".*?value="1" selected/s, 'permitted plan uses the host default');
+	like($allowed, qr/Use an existing login.*?name="webmin_choice".*?value="customer:a{32}">customer</s,
+	     'a new VM can use an existing customer login');
 	$store->save('plan', preset_form_record('plan', { %{$edit->{'settings'}}, id => $id,
 		name => $edit->{'name'}, description => $edit->{'description'},
 		login_present => 1, allow_webmin_login => 1 }, $store->get('plan', $id)));

@@ -5,8 +5,9 @@ use lib "$Bin/lib";
 use CloudminTest;
 use Test::More;
 use Cwd ();
-# Keep the real ACL checks while the CGI fixture skips Webmin initialization.
+# The CGI fixture skips startup. Load the access and login helpers it uses.
 require(Cwd::abs_path("$Bin/../cloudmin-access-lib.pl"));
+require(Cwd::abs_path("$Bin/../cloudmin-accounts-lib.pl"));
 
 # Exercise the real streaming CGI without sleeping or creating a guest.
 
