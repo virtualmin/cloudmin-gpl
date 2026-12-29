@@ -977,9 +977,9 @@ my $html = html_escape($_[0]);
 # Add command markup only after escaping all backend text.
 $html =~ s{`([^`\r\n]+)`}{ui_tag('tt', $1)}ge;
 # Only this fixed destination becomes a link; backend content stays escaped.
-$html =~ s{\bSystem -&gt; Settings -&gt; License Manager\b}
+$html =~ s{\bSystem Settings -&gt; License Manager\b}
 	{ui_link(get_webprefix().'/server-manager/pro/license.cgi',
-		'System &rarr; Settings &rarr; License Manager')}ge;
+		'System Settings &rarr; License Manager')}ge;
 return $html;
 }
 

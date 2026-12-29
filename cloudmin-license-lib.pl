@@ -273,7 +273,7 @@ my %messages =
 			? 'Ask an administrator to add a Cloudmin Pro license to enable changes.'
 			: 'Add your Cloudmin Pro license '.($on_page
 				? 'using the fields above'
-				: 'in System -> Settings -> License Manager').
+				: 'in System Settings -> License Manager').
 			   ' to make changes.',
 		invalid =>
 			'The license was not accepted. Check the serial number and key, or enter a different license.',
@@ -290,7 +290,7 @@ return '' if (!$message);
 # The setup message already explains where to add a license and why.
 if ($s->{'state'} ne 'missing') {
 	$message .=
-		' Open System -> Settings -> License Manager to update or recheck the license.'
+		' Open System Settings -> License Manager to update or recheck the license.'
 		if (!$on_page);
 	my $days = $s->{'days_left'} || 0;
 	$message .= $s->{'allowed'}

@@ -25,7 +25,7 @@ See [Installation](https://www.cloudmin.com/docs/installation/automated/) and [H
 
 ## First virtual machine
 
-On Pro hosts, open [**System → Settings → License Manager**](docs/licensing.md) to add or recheck the host license. GPL does not require a license.
+On Pro hosts, open [**System Settings → License Manager**](docs/licensing.md) to add or recheck the host license. GPL does not require a license.
 
 1. Log in to Webmin at `https://your-hostname:10000`, open **Cloudmin**, and choose **Create Virtual Machine**.
 2. Name the virtual machine and choose a catalogue image. **Default Template** selects Rocky Linux 10 for the host architecture.

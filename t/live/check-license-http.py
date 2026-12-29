@@ -84,7 +84,7 @@ def assert_license_link(page):
     """
     assert [
         '/server-manager/pro/license.cgi',
-        'System → Settings → License Manager',
+        'System Settings → License Manager',
     ] in Inputs(page).links
 
 
@@ -336,7 +336,7 @@ for theme in ('gray-theme', 'authentic-theme'):
                     )
                     assert 'License Manager' in blocked['error']
                     assert (
-                        'System -> Settings -> License Manager'
+                        'System Settings -> License Manager'
                         in blocked['error']
                     )
                     assert '<a' not in blocked['error'], (

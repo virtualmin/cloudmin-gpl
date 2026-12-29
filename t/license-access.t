@@ -99,7 +99,7 @@ for my $state (
 		: qr/Changes through Cloudmin are blocked/,
 	     "$state warning explains the restriction");
 	like(cloudmin_license_message($status),
-	     qr/System -> Settings -> License Manager/,
+	     qr/System Settings -> License Manager/,
 	     "$state API error explains where to fix it");
 	}
 # Error formatting escapes backend text before adding commands and navigation.
@@ -109,8 +109,8 @@ for my $state (
 	my $html = error_html(cloudmin_license_message({ state => 'missing' }));
 	like($html, qr{href=["']/webmin/server-manager/pro/license.cgi["']},
 	     'license error links to the prefixed manager URL');
-	like($html, qr{>System &rarr; Settings &rarr; License Manager</a>},
-	     'license link uses arrows');
+	like($html, qr{>System Settings &rarr; License Manager</a>},
+	     'license link shows the System Settings menu path');
 	is(error_html('<script>alert("test")</script> & details'),
 	   html_escape('<script>alert("test")</script> & details'),
 	   'other backend text remains escaped');

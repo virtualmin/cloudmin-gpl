@@ -1,6 +1,8 @@
 # License management
 
-Open **System → Settings → License Manager** to view, check, replace or deregister this host's Cloudmin Pro license. The page is at `server-manager/pro/license.cgi` and requires host administrator access. Read-only users can view the status. GPL does not require a license.
+Host administrators can check, replace or deregister the host's Cloudmin Pro license. Administrators with read-only access can view the license status. GPL does not require a license.
+
+Open **System Settings → License Manager** or go to `server-manager/pro/license.cgi`.
 
 Cloudmin checks the license daily over verified HTTPS at `https://www.virtualmin.com/api/license/client`. It also checks before a new change if the saved result is due for refresh. After renewing a license, use **Recheck License**; you do not need to enter the serial number and key again.
 
