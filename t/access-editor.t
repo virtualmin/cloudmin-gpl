@@ -74,6 +74,13 @@ for my $value ( '*', 'guest-name', "$id\0../host", 'id='.$id ) {
 	is($updated{'login_job'}, 'b' x 32, 'ownership survives permission edits');
 	ok(!$updated{'admin'} && $updated{'noconfig'} && $updated{'power'} &&
 	   !$updated{'console'}, 'only individual grants can change');
+	my %shared = ( login_id => 'a' x 32, login_job => ('b' x 32).' '.('c' x 32),
+		       vms => "$id $stale" );
+	local *main::get_module_acl = sub { %shared };
+	$in{'vms'} = $id;
+	acl_security_save(\%updated);
+	is_deeply([ @updated{sort keys %shared} ], [ @shared{sort keys %shared} ],
+		  'saving permissions preserves the login ID, VM IDs and job IDs');
 }
 # Webmin saves user and group permissions separately, even for the same name.
 {

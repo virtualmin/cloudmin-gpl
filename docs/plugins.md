@@ -97,7 +97,7 @@ Every hook gets a fresh VM record. A stored VM has `uuid` and the matching `id`.
 | `snapshot_create`, `snapshot_restore`, `snapshot_delete`, `backup`, `capture_image` | The corresponding job completes. |
 | `start`, `shutdown`, `reboot`, `suspend`, `resume`, `force_off`, `reset`, `autostart` | The hypervisor accepts the request. The hook receives the previous VM state. For example, a guest may still be running when the hook reports `shutdown`. |
 | `reset_password` | The guest accepts a password change. |
-| `create_webmin_login`, `reset_webmin_login`, `remove_webmin_login` | The customer login changes. The record includes `uuid` and `webmin_user`. Account creation can precede VM completion and a rollback can remove the login. |
+| `create_webmin_login`, `reset_webmin_login`, `remove_webmin_login` | Each event includes `uuid` and `webmin_user`. Create and remove events report access to one VM, even when the login is shared. A rollback can remove that access before VM creation finishes. Resetting a shared login's password triggers one event with the VM UUID from the request. |
 
 Notifications are best effort. Retrying an accepted job reuses it. Cloudmin does not replay missed notifications after a crash or while a plugin is disabled. Use the VM UUID, operation and job ID to identify an event. Keep persistent assignment data in the module and reconcile it against the host inventory as needed.
 
@@ -107,4 +107,6 @@ Remove the `$new` argument from `list_plan_fields` and `save_plan_fields`. The f
 
 The settings, actions, dashboard and plan hooks retain their names. VM IDs are libvirt UUIDs. Check the current power state instead of the old Webmin connectivity statuses. Cloudmin groups links by VM or host and ignores old category and icon hints. Move plugin-specific plan values into the supplied hash. Cloudmin does not import old plan or owner files.
 
-Cloudmin 10 has single-VM customer logins and a single compute host. It has no Cloudmin 9 system-owner editor or master replication service. The `owner_modules`, `show_owner_inputs`, `parse_owner_inputs`, `list_owner_fields`, `save_owner_fields`, `apply_owner_plan`, `replication_dirs` and `replication_files` hooks have no callers. Use plan validation for provisioning rules and login events for account notifications. Customer module grants remain under Webmin's control.
+In Cloudmin 10, one Webmin login can give a customer access to several VMs on the same host. Webmin controls which modules the customer can use. Use plan validation for provisioning rules and login events for account notifications.
+
+Cloudmin 10 has no system-owner editor or master replication service, so it never calls the Cloudmin 9 hooks `owner_modules`, `show_owner_inputs`, `parse_owner_inputs`, `list_owner_fields`, `save_owner_fields`, `apply_owner_plan`, `replication_dirs` or `replication_files`.

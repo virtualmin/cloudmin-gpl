@@ -192,9 +192,10 @@ $add->('modify-plan-features', 'modify_plan_features', 'Changes Webmin login def
 	       'webmin-permission' => option('s@', metavar => 'name=yes|no',
 		       help => 'Set a permission for new Webmin logins. Repeat for more permissions'),
 	       'webmin-login' => option('s', %toggle,
-	       field => 'allow_webmin_login', help => 'Allow new customer Webmin logins') });
+	       field => 'allow_webmin_login', help => 'Allow new or existing customer Webmin logins') });
 
 my %login = (
+	'existing-webmin-user' => option('s', help => 'Username of an existing Cloudmin customer login'),
 	'webmin-user' => option('s', help => 'New customer Webmin username on this host'),
 	'webmin-password-file' => option('file', field => 'webmin_user_password', secret => 1,
 		help => 'Webmin password file, or - to read from standard input'),
@@ -202,15 +203,15 @@ my %login = (
 $add->('get-webmin-login', 'get_webmin_login', 'Checks the customer Webmin login for a machine.',
        group => 'Webmin logins', select => 'machine');
 foreach my $item (
-	[ 'create-webmin-login', 'Creates a customer Webmin login for an existing machine.',
-	  qw(webmin-user webmin-password-file) ],
+	[ 'create-webmin-login', 'Assigns a new or existing customer login to a machine.',
+	  qw(webmin-user webmin-password-file existing-webmin-user) ],
 	[ 'reset-webmin-password', 'Resets the Webmin password and signs the customer out.', 'webmin-password-file' ],
-	[ 'delete-webmin-login', 'Deletes the customer Webmin login and keeps the machine.' ]) {
+	[ 'delete-webmin-login', 'Removes access to this machine and deletes the login if no other machine uses it.' ]) {
 	my ($name, $summary, @fields) = @$item;
 	(my $action = $name) =~ tr/-/_/;
 	$add->($name, $action, $summary, group => 'Webmin logins', select => 'machine',
 	       prepare => 'get_webmin_login', confirm => $action eq 'delete_webmin_login',
-	       options => { map { $_ => { %{$login{$_}}, required => 1 } } @fields });
+	       options => { map { $_ => { %{$login{$_}}, required => $action eq 'reset_webmin_password' } } @fields });
 	}
 my $creation = creation_options();
 # Filter public inventory records; select one exact guest for machine details.
@@ -1150,6 +1151,13 @@ usage_error('Specify --enabled, --default or both')
 usage_error('Specify --webmin-login, --webmin-permission or --plugin-field')
 	if $command->{name} eq 'modify-plan-features' && !exists($values{'webmin-login'}) &&
 	   !exists($values{'webmin-permission'}) && !exists($values{'plugin-field'});
+if ($command->{name} eq 'create-webmin-login' || $command->{name} eq 'create-system') {
+	my $new = grep { exists $values{$_} } qw(webmin-user webmin-password-file);
+	my $existing = exists $values{'existing-webmin-user'};
+	usage_error('Use --existing-webmin-user or both --webmin-user and --webmin-password-file')
+		if $new == 1 || ($existing && $new) ||
+		   (!$existing && !$new && $command->{name} eq 'create-webmin-login');
+	}
 # Apply defaults only to omitted options, preserving explicit --no- switches.
 foreach my $name (keys %$options) {
 	$values{$name} = $options->{$name}->{default}
@@ -1316,7 +1324,7 @@ if ($remote) {
 	# Only approved presets control creation. Device edits need their own grants.
 	my $create = $actions{create};
 	$actions{create} = { map { $_ => $create->{$_} }
-		qw(name template plan password ssh-key webmin-user webmin-password
+		qw(name template plan password ssh-key webmin-user webmin-password existing-webmin-user
 		   serial-number license-key attempt) };
 	delete $actions{update}->{changes};
 	}
@@ -1738,7 +1746,7 @@ return $value
 	? 'Yes'
 	: 'No'
 	if (
-		$key =~ /\A(?:autostart|active|persistent|readonly|bootmenu|start|cancel|cleanup_pending|addnew|enabled|default|locked|webmin_login)\z/ &&
+		$key =~ /\A(?:autostart|active|persistent|readonly|bootmenu|start|cancel|cleanup_pending|addnew|enabled|default|locked|shared|webmin_login)\z/ &&
 		$value =~ /\A[01]\z/);
 # API resource fields encode their unit in the key, unlike byte measurements.
 return human_size($value * 1024**2) if ($key =~ /_mib\z/);

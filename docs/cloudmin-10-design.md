@@ -201,13 +201,15 @@ The release needs a catalogue maintainer and an update schedule.
 
 Machine templates set defaults for images, storage, networking, guest accounts, software and boot options. Resource plans set the initial CPU count, memory and system disk size. Administrators can override these defaults during creation. Changing the defaults leaves existing machines and submitted jobs unchanged.
 
-Customer Webmin logins are disabled by default. Administrators can enable them on the host and choose whether to preselect login creation in the browser. Each login requires a new username and password. Cloudmin creates the login on the host after defining the machine and before starting it. If creation rolls back, Cloudmin removes the login with the machine.
+Each machine can have one customer Webmin login. The same login can give a customer access to several machines. Customer logins are disabled by default. Administrators can enable them on the host and choose whether to preselect a new login in the browser.
 
-The host and plan must both allow new logins. Cloudmin saves the plan's default permissions when it queues a machine with a login. A login added later uses the original plan's current defaults. Cloudmin uses the current default plan only if the machine was created without a plan. Changing the defaults leaves existing logins unchanged.
+Both the host and the plan must allow new or existing logins. When an administrator requests a new login with a machine, Cloudmin saves the plan's default permissions with the creation job. A login created later uses the original plan's current defaults. Cloudmin checks the current default plan only if the machine was created without a plan.
 
-Each customer login grants access to one machine. Cloudmin counts a machine when its UUID and creation job ID match the login's saved permissions. On deletion, Cloudmin removes the login only if it can identify a single dedicated account. It keeps accounts with additional modules, a different assignment or a duplicate login for the same machine.
+An existing login keeps its password and permissions when assigned to another machine. Each machine keeps its own resource limits.
 
-Administrators can reset a customer's Webmin password or remove the login even when the machine is stopped or new logins are disabled. Both actions end the customer's Webmin sessions and leave guest accounts unchanged. If the login is locked, an administrator must unlock it before resetting the password.
+During creation, Cloudmin assigns the login after defining the machine and before starting it. Cloudmin saves each machine's UUID and creation job ID in the login's Webmin permissions. Deleting a machine or rolling back creation removes only the matching pair. Cloudmin deletes the login when no machine uses it. It keeps accounts with access to other Webmin modules and accounts it cannot reliably match to a machine.
+
+Administrators can reset a customer's Webmin password or remove access even when the machine is stopped or new assignments are disabled. If the account is locked, an administrator must unlock it before resetting the password. A reset signs the customer out of Webmin and applies to all assigned machines. Guest accounts stay unchanged.
 
 Presets use Webmin configuration files, host access controls, form tokens, locking and audit logging. Reading presets does not create configuration files.
 

@@ -3,7 +3,7 @@ use strict;
 use warnings;
 no warnings 'once';
 use Fcntl qw(O_WRONLY O_CREAT O_NOFOLLOW LOCK_EX);
-our ($module_name, $module_var_directory, $config_directory, %config);
+our ($api_account, $module_name, $module_var_directory, $config_directory, %config);
 
 # lock_cloudmin_accounts(callback) serializes changes to Webmin's shared files.
 # Webmin locks individual files. Hold one lock across all files so two
@@ -118,93 +118,160 @@ if (!$saved) {
 	}
 }
 
-# prepare_vm_login(name, password) validates the login and returns only the
-# password hash.
-sub prepare_vm_login
-{
-my ($name, $password) = @_;
-die "Webmin login creation is disabled\n" unless ($config{'webmin_login'} // 0) eq '1';
-die "Use up to 64 characters for the username. Start with a lowercase letter and use only a-z, digits, underscores or hyphens. The names root, admin, sysadm and webmin are reserved.\n"
-	unless valid_cloudmin_login($name);
-foreign_require('acl');
-die "This username is already in use by a Webmin or Unix account\n" if acl::get_user($name) || defined(getpwnam($name));
-return cloudmin_login_hash($name, $password, 12);
-}
-
-# add_vm_login(uuid, job, name, hash, [permissions]) grants access to one VM.
-# Older jobs omit permissions and use the built-in defaults.
-# The caller holds the account lock.
-sub add_vm_login
-{
-my ($uuid, $job, $name, $hash, $permissions) = @_;
-my $grants = Cloudmin::Access::login_permissions($permissions);
-$grants->{'guest_keys'} = 0 unless has_ssh_key_manager();
-create_cloudmin_login({ name => $name, pass => $hash },
-	{ %$grants, admin => 0, noconfig => 1, vms => $uuid, login_job => $job });
-}
-
-# create_vm_login(request, job) grants access only to the VM just defined.
-sub create_vm_login
-{
-my ($request, $job) = @_;
-my $name = $request->{'webmin_user'};
-local $main::error_must_die = 1;
-foreign_require('acl');
-lock_cloudmin_accounts(sub {
-	# Another job or Webmin administrator may have taken the name.
-	die "This username is already in use by a Webmin or Unix account\n"
-		if acl::get_user($name) || defined(getpwnam($name));
-	add_vm_login($request->{'uuid'}, $job, $name, $request->{'webmin_user_hash'},
-		     $request->{'webmin_permissions'});
-	});
-reload_miniserv();
-plugin_server_event('create_webmin_login', { uuid => $request->{'uuid'}, webmin_user => $name });
-}
-
-# vm_login_assignments() indexes logins by creation job and UUID.
-# A replacement VM can reuse a UUID, so both values must match.
+# vm_login_assignments([by_name]) indexes logins by creation job and VM UUID.
+# Each entry in vms matches the job at the same position in login_job.
+# If supplied, by_name also receives the logins keyed by username.
 sub vm_login_assignments
 {
+my ($by_name) = @_;
 my (%users, %logins);
 read_acl(undef, \%users);
 foreach my $name (keys %users) {
 	next unless grep { $_ eq $module_name } @{$users{$name}};
 	my %policy = get_module_acl($name, $module_name, 1, 1);
 	next unless $policy{'login_job'} && $policy{'vms'};
-	push(@{$logins{$policy{'login_job'}}{$policy{'vms'}}},
-	     { name => $name, admin => $policy{'admin'}, api_id => $policy{'api_id'} });
+	my @vms = split(' ', $policy{'vms'});
+	my @jobs = split(' ', $policy{'login_job'});
+	next unless @jobs && @jobs == @vms;
+	my %jobs;
+	@jobs{@vms} = @jobs;
+	# Older single-VM logins use the creation job ID as their login ID.
+	my $login = { name => $name, jobs => \%jobs, policy => \%policy,
+		      id => $policy{'login_id'} || $jobs[0] };
+	$login->{'valid'} = valid_cloudmin_login($name) && @{$users{$name}} == 1 &&
+		($policy{'admin'} // '') eq '0' && !$policy{'api_id'} &&
+		keys(%jobs) == @vms &&
+		!grep { !/\A[a-f0-9]{32}\z/ } ($login->{'id'}, @jobs);
+	$by_name->{$name} = $login if $by_name;
+	foreach my $uuid (@vms) {
+		my $other = $logins{$jobs{$uuid}}{$uuid};
+		# A manually copied account makes ownership ambiguous.
+		$other->{'valid'} = $login->{'valid'} = 0 if $other;
+		$logins{$jobs{$uuid}}{$uuid} = $login;
+		}
 	}
 return \%logins;
 }
 
-# vm_login_user(uuid, job, [cleanup]) returns the VM's dedicated account.
-# If a login was copied or given other modules, refuse edits and skip
-# automatic removal so we never delete an account we cannot identify.
+# vm_login_user(login) returns the account only if a single customer login
+# matches the VM and has access to Cloudmin alone.
 sub vm_login_user
 {
-my ($uuid, $job, $cleanup) = @_;
-my $logins = vm_login_assignments()->{$job}->{$uuid} || return;
-my $login = $logins->[0];
-if (@$logins == 1 && valid_cloudmin_login($login->{'name'}) &&
-    ($login->{'admin'} // '') eq '0' && !$login->{'api_id'}) {
-	foreign_require('acl');
-	my $user = acl::get_user($login->{'name'});
-	return $user if $user && join(' ', @{$user->{'modules'} || []}) eq $module_name;
-	}
-die "Cloudmin cannot identify a dedicated login for this machine. Check its Webmin user permissions.\n" unless $cleanup;
-return;
+my ($login) = @_;
+return unless $login && $login->{'valid'};
+foreign_require('acl');
+return acl::get_user($login->{'name'});
 }
 
-# remove_vm_login(uuid, job) removes the current login when the VM is deleted.
+# existing_vm_login(name, [id], [logins]) checks the account ID when supplied.
+# A replacement account with the same name must not inherit the VM.
+sub existing_vm_login
+{
+my ($name, $id, $logins) = @_;
+vm_login_assignments($logins = {}) unless $logins;
+my $login = $logins->{$name};
+die "Select an existing Cloudmin customer login\n"
+	unless vm_login_user($login) && (!defined($id) || $login->{'id'} eq $id);
+return $login;
+}
+
+# prepare_vm_login(name, password, input, [logins]) checks the request and
+# returns the username with a password hash or an existing login ID.
+sub prepare_vm_login
+{
+my ($name, $password, $input, $logins) = @_;
+my $existing = $input->{'existing_webmin_user'};
+die "Webmin login creation is disabled\n" unless ($config{'webmin_login'} // 0) eq '1';
+if (defined $existing) {
+	die "Do not supply a new username or password for an existing login\n"
+		if defined $name || defined $password;
+	die "Sharing a Webmin login requires access to all virtual machines\n"
+		if $api_account && ($api_account->{'api_all_vms'} // '') ne '1';
+	my $login = existing_vm_login($existing, $input->{'webmin_login_id'}, $logins);
+	return { webmin_user => $existing, webmin_login_id => $login->{'id'} };
+	}
+die "Use up to 64 characters for the username. Start with a lowercase letter and use only a-z, digits, underscores or hyphens. The names root, admin, sysadm and webmin are reserved.\n"
+	unless valid_cloudmin_login($name);
+foreign_require('acl');
+die "This username is already in use by a Webmin or Unix account\n" if acl::get_user($name) || defined(getpwnam($name));
+return { webmin_user => $name, webmin_user_hash => cloudmin_login_hash($name, $password, 12) };
+}
+
+# change_vm_assignment(login, uuid, [job]) grants access to a VM when given
+# a job ID. Otherwise it revokes access and deletes the login if no VMs remain.
+# The caller holds the account lock.
+sub change_vm_assignment
+{
+my ($login, $uuid, $job) = @_;
+my $name = $login->{'name'};
+my %jobs = %{$login->{'jobs'}};
+if ($job) {
+	die "This login already has access to the virtual machine\n" if exists $jobs{$uuid};
+	$jobs{$uuid} = $job;
+	}
+else {
+	delete $jobs{$uuid};
+	return acl::delete_user($name) unless %jobs;
+	}
+my @vms = sort keys %jobs;
+with_data_lock("$config_directory/$module_name/$name.acl", 1, sub {
+	# Reread the permissions under lock to keep any recent grant changes.
+	local %main::read_file_cache;
+	my %policy = get_module_acl($name, $module_name, 1, 1);
+	die "The Webmin login changed. Reload the login details and try again.\n"
+		if grep { ($policy{$_} // '') ne ($login->{'policy'}->{$_} // '') }
+			qw(login_id login_job vms admin api_id);
+	$policy{'login_id'} = $login->{'id'};
+	$policy{'vms'} = join(' ', @vms);
+	$policy{'login_job'} = join(' ', @jobs{@vms});
+	save_module_acl(\%policy, $name, $module_name, 1);
+	});
+}
+
+# add_vm_login(uuid, job, request, [logins]) runs under the account lock.
+# The editor just checked the login under this lock. A queued job must
+# check again because the account may have changed since submission.
+sub add_vm_login
+{
+my ($uuid, $job, $request, $logins) = @_;
+my $name = $request->{'webmin_user'};
+if (my $id = $request->{'webmin_login_id'}) {
+	my $login = $logins ? $logins->{$name} : existing_vm_login($name, $id);
+	return change_vm_assignment($login, $uuid, $job);
+	}
+die "This username is already in use by a Webmin or Unix account\n"
+	if !$logins && (acl::get_user($name) || defined(getpwnam($name)));
+my $grants = Cloudmin::Access::login_permissions($request->{'webmin_permissions'});
+$grants->{'guest_keys'} = 0 unless has_ssh_key_manager();
+create_cloudmin_login({ name => $name, pass => $request->{'webmin_user_hash'} },
+	{ %$grants, admin => 0, noconfig => 1, vms => $uuid, login_job => $job,
+	  login_id => substr(Cloudmin::Images::generate_id(), 0, 32) });
+}
+
+# create_vm_login(request, job) assigns a login after defining the VM.
+sub create_vm_login
+{
+my ($request, $job) = @_;
+local $main::error_must_die = 1;
+foreign_require('acl');
+lock_cloudmin_accounts(sub {
+	add_vm_login($request->{'uuid'}, $job, $request);
+	});
+reload_miniserv();
+plugin_server_event('create_webmin_login', { uuid => $request->{'uuid'}, webmin_user => $request->{'webmin_user'} });
+}
+
+# remove_vm_login(uuid, job) drops one assignment on deletion or rollback.
 sub remove_vm_login
 {
 my ($uuid, $job) = @_;
 local $main::error_must_die = 1;
 foreign_require('acl');
 my $removed = lock_cloudmin_accounts(sub {
-	my $user = vm_login_user($uuid, $job, 1) || return;
-	acl::delete_user($user->{'name'});
-	return $user->{'name'};
+	my $login = vm_login_assignments()->{$job}->{$uuid};
+	return unless vm_login_user($login);
+	change_vm_assignment($login, $uuid);
+	return $login->{'name'};
 	});
 if ($removed) {
 	reload_miniserv();
@@ -221,25 +288,37 @@ my $job = ($vm->{'cloudmin'} || {})->{'job'} // '';
 return unless ($config{'libvirt_uri'} || 'qemu:///system') eq 'qemu:///system' &&
 	      $job =~ /\A[a-f0-9]{32}\z/;
 my $uuid = $vm->{'uuid'};
-my $user = vm_login_user($uuid, $job);
-my $editor = { job => $job, uuid => $uuid, user => $user };
-if (!$user) {
+my %logins;
+my $login = vm_login_assignments(\%logins)->{$job}->{$uuid};
+my $editor = { job => $job, uuid => $uuid };
+if ($login) {
+	$editor->{'login'} = $login;
+	$editor->{'user'} = vm_login_user($login) ||
+		die "Cloudmin cannot identify the customer login for this machine. Check the account's Webmin permissions.\n";
+	$editor->{'shared'} = keys(%{$login->{'jobs'}}) > 1 ? 1 : 0;
+	}
+else {
 	return unless ($config{'webmin_login'} // 0) eq '1';
 	my $plan = vm_creation_plan($uuid, $job, 1);
 	return unless $plan && $plan->{'allow_webmin_login'};
+	$editor->{'logins'} = \%logins;
 	$editor->{'webmin_permissions'} = $plan->{'webmin_permissions'};
 	}
 return $editor;
 }
 
 # vm_login_scope(editor, [removing]) ties a token to the caller, VM and login.
-# A password change invalidates open forms. Removal needs separate confirmation.
+# A password or assignment change invalidates open forms, including any
+# pending confirmation to remove access.
 sub vm_login_scope
 {
 my ($editor, $removing) = @_;
 my $user = $editor->{'user'} || {};
+my $login = $editor->{'login'};
 return join("\0", api_job_owner(), 'vm-login', @$editor{qw(uuid job)},
-	    $user->{'name'} // '', $user->{'pass'} // '', $removing ? 'remove' : 'edit');
+	    $user->{'name'} // '', $user->{'pass'} // '',
+	    $login ? ($login->{'id'}, $login->{'policy'}->{'vms'}) : (),
+	    $removing ? 'remove' : 'edit');
 }
 
 # vm_login_locked(user) recognizes Webmin's disabled and pending logins.
@@ -268,6 +347,7 @@ if ($action eq 'get_webmin_login') {
 		if (my $user = $editor->{'user'}) {
 			$result->{'webmin_user'} = $user->{'name'};
 			$result->{'locked'} = vm_login_locked($user) ? 1 : 0;
+			$result->{'shared'} = $editor->{'shared'};
 			}
 		}
 	return $result;
@@ -323,14 +403,17 @@ my $result = $jobs->lock('create-host', sub {
 		if ($remove) {
 			die "No Webmin login to remove\n" unless $user;
 			$name = $user->{'name'};
-			return { name => $name, vm => $vm->{'name'},
+			return { name => $name, vm => $vm->{'name'}, shared => $editor->{'shared'},
 				 token => $forms->form_token(vm_login_scope($editor, 1)) }
 				unless $confirmed;
-			acl::delete_user($name);
+			change_vm_assignment($editor->{'login'}, $uuid);
 			$action = 'remove';
 			}
 		elsif ($user) {
 			$name = $user->{'name'};
+			die "Resetting the password for a shared login requires access to all virtual machines\n"
+				if $editor->{'shared'} && $api_account &&
+				   ($api_account->{'api_all_vms'} // '') ne '1';
 			die "This Webmin login is locked. Unlock it before resetting the password.\n"
 				if vm_login_locked($user);
 			$user->{'pass'} = cloudmin_login_hash($name, $password, 12);
@@ -341,9 +424,10 @@ my $result = $jobs->lock('create-host', sub {
 			$action = 'reset';
 			}
 		else {
-			$name = $input->{'webmin_user'};
-			my $hash = prepare_vm_login($name, $password);
-			add_vm_login($uuid, $editor->{'job'}, $name, $hash, $editor->{'webmin_permissions'});
+			my $login = prepare_vm_login($input->{'webmin_user'}, $password, $input, $editor->{'logins'});
+			$name = $login->{'webmin_user'};
+			$login->{'webmin_permissions'} = $editor->{'webmin_permissions'};
+			add_vm_login($uuid, $editor->{'job'}, $login, $editor->{'logins'});
 			$action = 'create';
 			}
 		webmin_log($action.'_webmin_login', 'vm', $uuid,

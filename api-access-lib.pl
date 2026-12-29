@@ -306,8 +306,11 @@ my %help;
 my $actions = Cloudmin::CLI::api_options(1);
 delete $actions->{'options'}->{'id'} unless $grant{'delete'};
 delete $actions->{'delete'}->{'disk'} unless $grant{'delete_disks'};
-delete @{$actions->{'create'}}{qw(webmin-user webmin-password)}
+delete @{$actions->{'create'}}{qw(webmin-user webmin-password existing-webmin-user)}
 	unless $grant{'webmin_login'} && ($config{'webmin_login'} // 0) eq '1';
+if (!$all) {
+	delete $actions->{$_}->{'existing-webmin-user'} for qw(create create_webmin_login);
+	}
 delete $actions->{'save_notification_rule'}->{'target'} unless $grant{'save_notification_target'};
 unless ($grant{'ssh_keys'}) {
 	delete $actions->{'clone'}->{'saved-key'};

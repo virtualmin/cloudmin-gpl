@@ -85,7 +85,7 @@ Use an ID from C<list-features>. Results include stopped machines and remain ava
 
 =head2 get-plan-features
 
-Pass the plan ID or name to C<--plan>. The result shows whether the plan allows new Webmin logins and which permissions they receive. It also lists each plugin field with its module, ID, current value and expected format.
+Pass the plan ID or name to C<--plan>. The result shows whether the plan allows Webmin logins and which permissions new logins receive. It also lists each plugin field with its module, ID, current value and expected format.
 
     cloudmin get-plan-features --plan "Default Plan"
 
@@ -95,7 +95,7 @@ Use C<--webmin-permission NAME=yes> or C<--webmin-permission NAME=no> with a per
 
 Use C<--plugin-field MODULE:FIELD=VALUE> for each plugin field you want to change. Use the module and field ID from C<get-plan-features>. You can change plugin fields and login settings together. If any value is invalid, Cloudmin leaves the entire plan unchanged.
 
-The host and the plan must both allow new Webmin logins. Enable logins on the host before changing this permission. C<--webmin-login no> blocks new logins during and after machine creation. Existing logins stay unchanged.
+Enable Webmin logins on the host before changing this permission. C<--webmin-login no> prevents you from assigning a new or existing login during or after machine creation. Customers keep access to their current machines.
 
     cloudmin modify-plan-features --plan "Default Plan" \
         --webmin-permission force=no --webmin-permission edit_memory=yes
@@ -105,31 +105,35 @@ The host and the plan must both allow new Webmin logins. Enable logins on the ho
 
 =head2 get-webmin-login
 
-If a login exists, the result includes the customer's username and whether the login is locked. Otherwise, C<Available> shows whether you can create a login.
+If the machine has a customer login, the result shows the username, whether the login is locked and whether it also gives access to other machines. If there is no login, C<Available> shows whether you can assign one.
 
     cloudmin get-webmin-login --name guest.example.com
 
 =head2 create-webmin-login
 
-You can add a login to a local machine even when it is stopped. The host and the machine's original plan must allow new logins. For machines created without a plan, Cloudmin checks the current default plan.
+You can assign one customer Webmin login to a local machine created by Cloudmin, even when it is stopped. The host and the machine's original plan must allow logins. For machines created without a plan, Cloudmin checks the current default plan.
 
-Choose a username that no Webmin or Unix account on this host uses. The password must be at least 12 characters long and meet the host's Webmin password rules.
-
-The customer can access only this machine. The login receives the plan's current default permissions. Later changes to the defaults leave existing logins unchanged.
+For a new login, choose a username that no Webmin or Unix account on this host uses. The password must be at least 12 characters long and meet the host's Webmin password rules. The plan sets the initial permissions.
 
     cloudmin create-webmin-login --id UUID --webmin-user customer \
         --webmin-password-file /root/webmin-password
 
+To give a customer access to another machine, pass their existing Cloudmin username to C<--existing-webmin-user>. Omit C<--webmin-user> and C<--webmin-password-file>. The login keeps its password and permissions. Each machine keeps its own resource limits.
+
+    cloudmin create-webmin-login --id UUID --existing-webmin-user customer
+
 =head2 reset-webmin-password
 
-The new password must be at least 12 characters long and meet the host's Webmin password rules. If the account is locked, unlock it first. You can reset the password while the machine is stopped or new logins are disabled. Guest passwords stay unchanged.
+The new password must be at least 12 characters long and meet the host's Webmin password rules. If the account is locked, unlock it first. You can reset the password even when the machine is stopped or new logins are disabled.
+
+Resetting the password signs the customer out of Webmin. They use the new password for all machines that share the login. Guest passwords stay unchanged.
 
     cloudmin reset-webmin-password --id UUID --webmin-password-file - \
         < /root/webmin-password
 
 =head2 delete-webmin-login
 
-Use C<--yes> to confirm removal. This ends the customer's Webmin sessions and leaves guest accounts unchanged. You can remove the login even if the machine is stopped or new logins are disabled.
+Use C<--yes> to remove the customer's access to this machine. Cloudmin deletes the login only if no other machine uses it. Guest accounts stay unchanged. You can remove access even if the machine is stopped or new logins are disabled.
 
     cloudmin delete-webmin-login --name guest.example.com --yes
 
@@ -437,11 +441,13 @@ C<--cpus> sets the CPU count. Bare C<--memory> values are MiB, and bare C<--disk
 
 =item Customer access to Cloudmin
 
-Supply both C<--webmin-user> and C<--webmin-password-file> to create a customer Webmin login on this host. Omit both to skip login creation. The host and plan must allow new logins. If you omit C<--plan>, Cloudmin uses only the login settings from the default plan.
+The host and plan must both allow Webmin logins. If you omit C<--plan>, Cloudmin uses only the login settings from the default plan.
 
-Choose an unused username. The password must be at least 12 characters long and meet the host's Webmin password rules. Use C<--webmin-password-file -> to read the password from a pipe or redirected file. Only one option can read standard input.
+For a new login, supply both C<--webmin-user> and C<--webmin-password-file>. Choose an unused username. The password must be at least 12 characters long and meet the host's Webmin password rules. Use C<--webmin-password-file -> to read the password from a pipe or redirected file. Only one option can read standard input. Cloudmin saves the plan's default permissions with the request.
 
-Cloudmin saves the plan's login permissions when you submit the request. The customer can access only this machine. The login is separate from the guest account and works with cloud images and installer ISOs. Deleting the machine removes its dedicated login.
+To use an existing Cloudmin customer login, pass C<--existing-webmin-user NAME> instead. The login keeps its password and permissions. Each machine keeps its own resource limits. Omit all three Webmin login options to skip the login.
+
+The Webmin login is separate from the guest account and works with cloud images and installer ISOs. Deleting a machine removes the login only if no other machine uses it.
 
 =item Guest access and networking
 

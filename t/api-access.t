@@ -204,6 +204,13 @@ our %saved = ( admin => 0, noconfig => 1, api_id => $account, api_disabled => 0,
 		local $main::config{'webmin_login'} = 1;
 		like(api_action_help('review')->{'parameters'}, qr/webmin-password.*webmin-user/,
 		     'help lists enabled customer login options with both grants');
+		for my $action (qw(create review create_webmin_login)) {
+			like(api_action_help($action)->{'parameters'}, qr/existing-webmin-user/,
+			     "$action lists existing-webmin-user with access to all VMs");
+			local $api_account->{'api_all_vms'} = 0;
+			unlike(api_action_help($action)->{'parameters'}, qr/existing-webmin-user/,
+			       "$action hides existing-webmin-user with limited VM access");
+			}
 		local $api_account->{'api_actions'} = 'create';
 		unlike(api_action_help('create')->{'parameters'}, qr/webmin-user/,
 		       'create alone has no customer login fields');

@@ -160,8 +160,9 @@ delete($input->{'password_again'});
 # License credentials are per submission and never echoed by review or forms.
 my $serial = delete($input->{'virtualmin_serial'});
 my $license = delete($input->{'virtualmin_key'});
-# A VM creation grant alone cannot create a Webmin user on the host.
-my $new_login = defined($login) || defined($login_password) ||
+# The webmin_login grant covers both new and existing customer logins.
+my $existing_login = $input->{'existing_webmin_user'};
+my $new_login = defined($existing_login) || defined($login) || defined($login_password) ||
 	($input->{'webmin_login'} // 0) eq '1';
 die "Creating a Webmin login requires the webmin_login permission\n"
 	if $new_login && ($action eq 'create' || $action eq 'review') && $api_account &&
@@ -554,7 +555,7 @@ if (
 if ($action eq 'review') {
 	# API clients may validate settings without submitting a creation job.
 	$input = resolve_creation_input($input, $new_login);
-	prepare_vm_login($login, $login_password) if $new_login;
+	prepare_vm_login($login, $login_password, $input) if $new_login;
 	my $hash = get_vm_password_hash($jobs, $input, $password);
 	my $review = $service->prepare($input, undef, $hash);
 	validate_plugin_server($review, $input);
@@ -675,17 +676,16 @@ if ($action eq 'create') {
 		my $existing = $jobs->get($id, $owner);
 		if (!$existing) {
 			$input = resolve_creation_input($input, $new_login);
-			my $login_hash = $new_login
-				? prepare_vm_login($login, $login_password) : undef;
+			my $customer = $new_login ? prepare_vm_login($login, $login_password, $input) : undef;
 			my $hash =
 				get_vm_password_hash($jobs, $input, $password);
 			my $request = $service->prepare($input, undef, $hash);
 			validate_plugin_server($request, $input);
-			if ($new_login) {
-				$request->{'webmin_user'} = $login;
-				$request->{'webmin_user_hash'} = $login_hash;
+			if ($customer) {
+				@$request{keys %$customer} = values %$customer;
 				# Later plan edits must not change this login.
-				$request->{'webmin_permissions'} = $input->{'webmin_permissions'};
+				$request->{'webmin_permissions'} = $input->{'webmin_permissions'}
+					unless defined $existing_login;
 				}
 			# Only root can register the guest in Webmin Servers
 			# Index, even when a template requests registration.
@@ -768,7 +768,8 @@ if ($action eq 'create') {
 		die "This form has already created ".
 			$existing->{'request'}->{'name'}.
 			". Reload the page to create another virtual machine\n"
-			if (($login // '') ne ($existing->{'request'}->{'webmin_user'} // '') ||
+			if (($existing_login // $login // '') ne ($existing->{'request'}->{'webmin_user'} // '') ||
+			    defined($existing_login) != defined($existing->{'request'}->{'webmin_login_id'}) ||
 			    $identity{'name'} ne $existing->{'request'}->{'name'} ||
 			    $identity{'image'} ne
 			    $existing->{'request'}->{'image'} ||

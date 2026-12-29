@@ -23,24 +23,26 @@ permission to list saved public keys. Listing API accounts lets a script look
 up the ID it needs to edit or delete one.</p>
 
 <p>To create a machine with a customer Webmin login, the API account needs
-permission to create the machine and a separate permission to add the login
-during creation. The login gives access only to that machine. The API
-account's IP restrictions do not apply to the customer.</p>
+permission to create the machine and separate permission to assign the login.
+The API account's IP restrictions do not apply to the customer.</p>
 
-<p>The resource plan sets the customer's initial permissions. The creation
-request cannot override them. Changing the plan's defaults leaves existing
-logins unchanged.</p>
+<p>For an existing machine, the API account needs permission to read the
+login details. Assigning a login, resetting its password and removing access
+each require a separate permission.</p>
 
-<p>For an existing machine, grant permission to read the login details.
-You can then allow the account to create a login, reset its password or
-remove it. Each change requires a separate permission. A reset or removal
-signs the customer out of Webmin and leaves guest accounts unchanged.
-Deleting the machine also removes its dedicated login.</p>
+<p>Assigning an existing login or resetting a shared login's password also
+requires access to all current and future machines. A reset signs the
+customer out of Webmin. Guest passwords stay the same. If you remove access
+or delete a machine, Cloudmin keeps the login as long as another machine
+uses it.</p>
 
-<p>The host and plan must both allow new logins, whether the machine is new
-or already exists. Disabling new logins preserves existing accounts. To change
-host features or plan permissions, the API account needs access to all
-machines and permission to read and change the relevant settings.</p>
+<p>Both the host and the plan must allow Webmin logins. The plan sets the
+permissions for new logins. A creation request cannot override them.
+Existing logins keep their permissions even if you change the defaults or
+disable new logins.</p>
+
+<p>To change host features or plan permissions, the API account needs access
+to all machines and permission to read and change the relevant settings.</p>
 
 <p>The account can delete only virtual machines it created. Deleting a virtual
 machine keeps its disks. With the extra disk deletion permission, the account

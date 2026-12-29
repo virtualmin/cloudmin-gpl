@@ -127,7 +127,8 @@ my $cli =
 			return [ $machine ] if $action eq 'feature_machines';
 			return { revision => 'plan-rev', webmin_login => 1,
 				 webmin_permissions => { force => 1, edit_memory => 0 } } if $action eq 'plan_features';
-			return { revision => 'login-rev', webmin_user => 'customer', available => 1, locked => 0 }
+			return { revision => 'login-rev', webmin_user => 'customer',
+				 available => 1, locked => 0, shared => 1 }
 				if $action eq 'get_webmin_login';
 			# Hardware, clone and capture preflights share
 			# the fixture revision.
@@ -607,6 +608,14 @@ foreach my $command (@{Cloudmin::CLI::commands()}) {
 		webmin_permission => [ 'terminal=no' ] }, 'changing one permission leaves login creation unchanged');
 }
 
+for my $command (qw(create-system create-webmin-login)) {
+	my ($code, undef, $err, $calls) = run_cli([ $command, '--name', $machine->{name},
+		'--existing-webmin-user', 'customer' ]);
+	is($code, 0, "$command accepts an existing login") or diag($err);
+	my ($call) = grep { $_->[0] eq $cases{$command}->[0] } @$calls;
+	is($call->[1]->{existing_webmin_user}, 'customer', "$command passes the customer username");
+}
+
 # License removal uses the same --yes requirement as other destructive actions.
 {
 	my ($code, $out, $err, $calls) = run_cli([ 'deregister-license' ]);
@@ -765,6 +774,7 @@ for my $item ( [ 'list-features', [], 'webmin_login', 'Webmin login' ],
 	}
 ($code, $out) = run_cli([ 'get-webmin-login', '--id', $uuid ]);
 like($out, qr/Available: Yes\n.*Locked: No\n/s, 'login availability and lock status are flags');
+like($out, qr/Shared: Yes\n/, 'login details show when one login covers several machines');
 unlike($out, qr/login-rev/, 'human output omits the signed login revision');
 ($code, $out) = run_cli([ 'list-features' ]);
 like($out, qr/webmin_login\s+Webmin login\s+-\s+-\s+Yes\s+No\s+1/, 'enabled and default are distinct columns');
@@ -887,6 +897,8 @@ foreach my $args (
 	[ qw(modify-plan-features --plan plan-id --webmin-login invalid) ],
 	[ qw(create-webmin-login --id), $uuid, '--webmin-user', 'customer' ],
 	[ qw(create-webmin-login --id), $uuid, '--webmin-password-file', '-' ],
+	[ qw(create-webmin-login --id), $uuid, qw(--existing-webmin-user customer --webmin-user new) ],
+	[ qw(create-system --name new --existing-webmin-user customer --webmin-password-file -) ],
 	[ qw(reset-webmin-password --id), $uuid, '--webmin-password', 'test-secret' ],
 	[ qw(delete-webmin-login --id), $uuid ],
 	[ qw(get-webmin-login --id), $uuid, '--name', 'second' ],

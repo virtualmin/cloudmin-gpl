@@ -284,6 +284,9 @@ require "$module_root_directory/lib/Cloudmin/CLI.pm";
 		like($@, qr/webmin_login permission/, 'a VM creation grant alone cannot create host users');
 		local $main::api_account->{'api_actions'} = 'create webmin_login';
 		local $config{'webmin_login'} = 1;
+		eval { call_vm_api(1, 'review', { %vm, 'existing-webmin-user' => 'customer' }) };
+		like($@, qr/all virtual machines/,
+		     'an API account limited to specific VMs cannot reuse a login');
 		{
 			local $main::api_account->{'api_plan'} = $blocked->{'id'};
 			for my $action (qw(review create)) {

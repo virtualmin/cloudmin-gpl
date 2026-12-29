@@ -10,16 +10,19 @@ sub acl_security_noconfig
 return 1;
 }
 
-# acl_security_scope_form(options) shows the customer's VM or lets an
+# acl_security_scope_form(options) shows the customer's VMs or lets an
 # administrator choose which machines another user or group can access.
 sub acl_security_scope_form
 {
 my ($o) = @_;
+my @selected = split(/\s+/, $o->{'vms'} || '');
+# Webmin checks permission to edit ACLs before calling this hook. Include
+# VMs the administrator cannot manage through Cloudmin.
+my $servers = eval { get_libvirt()->list_domains() } || [];
 if ($o->{'login_job'}) {
-	# Show the UUID if the machine is temporarily unavailable.
-	my $vm = eval { get_libvirt()->get_domain($o->{'vms'}, 1) };
-	my $name = $vm ? $vm->{'name'} : $o->{'vms'};
-	print ui_table_span(ui_note(text('acl_vm_login', html_escape($name))));
+	my %names = map { $_->{'uuid'} => $_->{'name'} } @$servers;
+	my $names = join(', ', map { html_escape($names{$_} // $_) } @selected);
+	print ui_table_span(ui_note(text('acl_vm_login', $names)));
 	return;
 	}
 # Preserve the administrator default used by existing module users.
@@ -27,10 +30,6 @@ print ui_table_row($text{'acl_admin'}, ui_yesno_radio('admin',
 						      !defined($o->{'admin'}) || $o->{'admin'} eq '1'), 3);
 print ui_table_hr();
 print ui_table_span(ui_note($text{'acl_scope_note'}));
-my @selected = split(/\s+/, $o->{'vms'} || '');
-# Webmin checks permission to edit ACLs before calling this hook. List all VMs
-# here, including those the editing user cannot access through Cloudmin.
-my $servers = eval { get_libvirt()->list_domains() } || [ ];
 my @servers = sort { lc($a->{'name'}) cmp lc($b->{'name'}) } @$servers;
 my %known = map { lc($_->{'uuid'}) => 1 } @servers;
 # The shared multi-select widget escapes choice labels itself.
@@ -71,8 +70,9 @@ my ($o) = @_;
 # from the user's saved permissions.
 my %saved = $in{'_acl_user'} && !$in{'_acl_group'}
 	? get_module_acl($in{'_acl_user'}, $module_name, 1, 1) : ();
-# Editing a customer's grants cannot reassign the VM or grant host access.
+# Keep the customer's login ID and VM assignments. Only the grants can change.
 $o->{'login_job'} = $saved{'login_job'} if $saved{'login_job'};
+$o->{'login_id'} = $saved{'login_id'} if $saved{'login_id'};
 $o->{'admin'} = !$saved{'login_job'} && ($in{'admin'} || '') eq '1' ? 1 : 0;
 my $vms = $saved{'login_job'} ? $saved{'vms'} : $in{'vms'};
 # Accept joined form values, rejecting names and wildcard assignments.

@@ -47,10 +47,10 @@ Actions:
 | `modify_feature` | `token`, `revision`, `feature` ID and at least one of `enabled` or `default` | Feature ID and updated `revision` |
 | `plan_features` | `plan` ID | Plan ID, name, `webmin_login`, `webmin_permissions`, `plugin_fields` and `revision` |
 | `modify_plan_features` | `token`, `revision`, `plan` ID and at least one of `webmin-login`, `webmin-permission` or `plugin-field` | Updated plan features and `revision` |
-| `get_webmin_login` | VM `id` | VM ID, name and `available`. Existing logins also include `webmin_user` and `locked`. |
-| `create_webmin_login` | `token`, `revision`, VM `id`, `webmin-user`, `webmin-password` | Creates the customer's Webmin login for this VM |
+| `get_webmin_login` | VM `id` | VM ID, name and `available`. Existing logins also include `webmin_user`, `locked` and `shared`. |
+| `create_webmin_login` | `token`, `revision`, VM `id`. For a new login, send both `webmin-user` and `webmin-password`. For an existing login, send `existing-webmin-user`. | Assigns a customer Webmin login to this VM |
 | `reset_webmin_password` | `token`, `revision`, VM `id`, `webmin-password` | Resets the customer's password and ends their Webmin sessions |
-| `delete_webmin_login` | `token`, `revision`, VM `id`, `yes=1` | Removes the customer's login and ends their Webmin sessions |
+| `delete_webmin_login` | `token`, `revision`, VM `id`, `yes=1` | Removes access to this VM. Deletes the login only if no other VM uses it. |
 | `license` | None | Public host license status; never the key |
 | `check_license` | `token` | Rechecked license status, including any restriction |
 | `change_license` | `token`, `serial`, `key` | Validates and saves a replacement license |
@@ -264,7 +264,7 @@ use resource and guest settings only from presets you specify. Submit passwords,
 virtual machine names, hostnames and static guest addresses separately. Presets
 do not store passwords, license credentials or individual guest identities.
 
-The plan's `allow_webmin_login` setting controls whether Cloudmin can create a customer Webmin login. Plans saved without this field allow new logins when the host does.
+The plan's `allow_webmin_login` setting controls whether Cloudmin can assign a new or existing customer Webmin login. Plans saved without this field allow assignments when the host does.
 
 If you omit `plan`, local requests use only the login settings from the current default plan. Remote requests use the API account's assigned default plan for both login settings and resources.
 
@@ -417,17 +417,19 @@ or plan does not change that job. Reusing its token and attempt ID with the orig
 preset IDs returns the existing job. Changing either preset ID requires a new attempt
 after failure and cleanup, or a fresh token for a separate creation request.
 
-Over HTTPS, `create` and `review` accept `name`, `password`, `ssh-key`, `template`, `plan`, `serial-number`, `license-key`, `attempt`, `webmin-user` and `webmin-password`. The assigned template and plan supply the guest settings and initial resources.
+Over HTTPS, `create` and `review` accept `name`, `password`, `ssh-key`, `template`, `plan`, `serial-number`, `license-key`, `attempt`, `webmin-user`, `webmin-password` and `existing-webmin-user`. The assigned template and plan supply the guest settings and initial resources.
 
-Supply both `webmin-user` and `webmin-password` to create a customer login on the Cloudmin host. Omit both to skip login creation. The browser default has no effect on API requests. When retrying a request, keep the original Webmin username. A retry reuses the original job and cannot change the password.
+For a new customer login, send both `webmin-user` and `webmin-password`. To use a login that Cloudmin created for another VM, send the username in `existing-webmin-user` instead. Omit all three fields to skip the login. The browser default has no effect on API requests.
 
-The host must have `webmin_login=1` and the plan must allow new logins. To include a login in `review` or `create`, a remote API account needs both the `create` and `webmin_login` grants. The API account's IP restrictions do not apply to the customer's Webmin login.
+Keep the same login choice and username when retrying a request. A retry reuses the original job and cannot change the password.
 
-Choose a username that no Webmin or Unix account on this host uses. Use up to 64 characters, starting with a lowercase ASCII letter. The remaining characters can be lowercase ASCII letters, digits, underscores or hyphens. Cloudmin reserves `root`, `admin`, `sysadm` and `webmin`. The password must be at least 12 characters long and meet the host's Webmin password rules. The `review` action checks these values without creating a login.
+The host must have `webmin_login=1` and the plan must allow logins. To include a login in `review` or `create`, a remote API account needs both the `create` and `webmin_login` grants. Assigning an existing login also requires access to all current and future VMs (`vms=*`). The API account's IP restrictions do not apply to the customer's Webmin login.
 
-Cloudmin creates the login on the host after defining the VM and before starting it. The customer can access only that VM. Creating the login leaves guest credentials and guest Webmin registration unchanged. Deleting the VM removes its dedicated login.
+For a new login, choose a username that no Webmin or Unix account on this host uses. Use up to 64 characters, starting with a lowercase ASCII letter. The remaining characters can be lowercase ASCII letters, digits, underscores or hyphens. Cloudmin reserves `root`, `admin`, `sysadm` and `webmin`. The password must be at least 12 characters long and meet the host's Webmin password rules. The `review` action checks these values without creating a login.
 
-Cloudmin saves the plan's login permissions with the creation job. Later changes to these defaults leave queued jobs and existing logins unchanged.
+For a new login, Cloudmin saves the plan's default permissions with the creation job. Changing the defaults leaves queued jobs and existing logins unchanged. A shared login keeps its password and permissions. Each VM keeps its own resource limits.
+
+Cloudmin assigns the login after defining the VM and before starting it. Guest credentials and guest Webmin registration stay unchanged. Deleting the VM or rolling back creation removes access to that VM. Cloudmin deletes the login only if no other VM uses it.
 
 Local root requests can also specify `install-source` (`cloud` by default, or `iso`),
 `image` (Image Manager job ID or `catalogue:<id>`), `pool` (pool UUID), `cpus`, `memory`,
@@ -829,7 +831,7 @@ If Cloudmin cannot load the plugin or read its description, it returns `"unavail
 
 Only `webmin_login` accepts `default`. Disabling it on the host clears the browser default and preserves existing logins and plan permissions. Enable it on the host before changing a plan's permission. For `modify_plan_features`, send `webmin-login` in the request and read `webmin_login` in the response.
 
-`plan_features` returns the defaults for new logins in `webmin_permissions`. Each permission ID maps to `1` for allowed or `0` for denied. Every customer can view their assigned machine.
+`plan_features` returns the defaults for new logins in `webmin_permissions`. Each permission ID maps to `1` for allowed or `0` for denied. Every customer can view their assigned machines.
 
 Plans without saved defaults enable `power`, `force`, `console`, `terminal`, `password`, `edit_description` and, in Pro, `guest_keys`. The permissions `edit_cpus`, `edit_memory`, `edit_disk`, `edit_boot` and `edit_link` start disabled.
 
@@ -841,11 +843,13 @@ Local feature records include `open_url` and `configure_url` when the Webmin use
 
 For an existing machine, grant `get_webmin_login` and each permitted action separately. The `webmin_login` grant for new machines does not cover these actions. Call `get_webmin_login` before each change and send its `revision` with the request. Cloudmin returns a `revision` when `available=1` unless Webmin is in read-only mode.
 
-If `available` is zero, Cloudmin cannot manage a login for this machine. If it is one and `webmin_user` is absent, you can request a new login. The host and the machine's original plan must allow it. For a machine created without a plan, Cloudmin checks the current default plan.
+If `available=0`, Cloudmin cannot manage a login for this machine. If `available=1` and `webmin_user` is absent, you can assign a new or existing login. The host and the machine's original plan must allow it. Cloudmin checks the current default plan only if the machine was created without a plan.
 
 You can manage the login while the machine is stopped. Disabling new logins still allows password resets and removals. If the login is locked, unlock it before resetting its password. Each successful change returns `action` (`create`, `reset` or `remove`), the VM `id` and `webmin_user`. Guest accounts stay unchanged.
 
-A login added to an existing VM receives the plan's current default permissions. These defaults do not affect the actions a dedicated API account can perform.
+A new login receives the plan's current default permissions. An existing login keeps its permissions. These defaults do not change the API account's own permissions.
+
+When `shared=1`, the same login gives access to several machines. Assigning an existing login or resetting a shared login's password requires `vms=*` on the API account. A password reset applies to all machines that share the login. Removing access affects only the specified machine.
 
 When a customer changes the CPU count, memory or system disk size, Cloudmin checks the original plan's current limits. The VM's CPU and memory limits also apply. If the VM was created without a plan or its plan was deleted, only an administrator can resize it.
 

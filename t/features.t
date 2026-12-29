@@ -619,4 +619,36 @@ for my $remote (0, 1) {
 	is($saved->{'settings'}->{'cpus'}, $status[1] ? $plan->{'settings'}->{'cpus'} : 3,
 	   'the winning CPU limit survives');
 	}
+# Two jobs assigning VMs to the same login must preserve both changes.
+{
+	local *main::foreign_require = local *main::reload_miniserv =
+		local *main::plugin_server_event = sub {};
+	local *acl::get_user = sub { +{ name => $_[0], modules => [ $module_name ] } };
+	write_file("$config_directory/config", {});
+	my @vms = map { "$_".'1111111-2222-3333-4444-555555555555' } (1 .. 3);
+	my @jobs = map { $_ x 32 } qw(a b c);
+	save_module_acl({ vms => $vms[0], login_job => $jobs[0], admin => 0,
+			  console => 1 }, 'customer', $module_name, 1);
+	my $assign = sub {
+		my ($i) = @_;
+		create_vm_login({ uuid => $vms[$i], webmin_user => 'customer',
+				  webmin_login_id => $jobs[0] }, $jobs[$i]);
+		};
+	my $pid = fork();
+	die $! unless defined $pid;
+	if (!$pid) {
+		alarm(10);
+		eval { $assign->(1) };
+		POSIX::_exit($@ ? 1 : 0);
+		}
+	$assign->(2);
+	waitpid($pid, 0);
+	is($?, 0, 'the second process also assigns its VM');
+	local %main::read_file_cache;
+	my $assigned = vm_login_assignments();
+	is_deeply([ map { $assigned->{$jobs[$_]}->{$vms[$_]}->{'name'} } 0 .. 2 ],
+		  [ ('customer') x 3 ], 'Webmin saved all three VM and job pairs');
+	my %saved = get_module_acl('customer', $module_name, 1, 1);
+	is($saved{'console'}, 1, 'sharing the login preserves console access');
+}
 done_testing();
